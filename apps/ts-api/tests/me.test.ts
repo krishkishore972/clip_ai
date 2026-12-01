@@ -10,8 +10,52 @@ import {
   fixtureToken,
 } from "./helpers/clerk-fixture.js";
 import { withHttpApp } from "./helpers/http.js";
+import type { AccountDiagnostic } from "../src/middleware/account-diagnostics.js";
 
 const { createApp } = await import("../src/app.js");
+
+test("account setup diagnostics report safe status and SDK category once", async () => {
+  const diagnostics: AccountDiagnostic[] = [];
+  let resolutions = 0;
+  const app = createApp({
+    clerk: fixtureClerkOptions,
+    accountDiagnostics: (diagnostic) => diagnostics.push(diagnostic),
+    resolveUser: async () => {
+      resolutions++;
+      return { userId: "must_not_be_logged" };
+    },
+  });
+
+  await withHttpApp(app, async (baseUrl) => {
+    const token = fixtureToken({ azp: undefined });
+    const response = await fetch(`${baseUrl}/me?private=must_not_be_logged`, {
+      headers: {
+        Accept: "application/json",
+        Authorization: `Bearer ${token}`,
+        "X-Private": "must_not_be_logged",
+      },
+    });
+    await response.arrayBuffer();
+
+    assert.equal(response.status, 401);
+    assert.equal(resolutions, 0);
+    assert.deepEqual(diagnostics, [
+      {
+        event: "account_setup",
+        method: "GET",
+        path: "/me",
+        status: 401,
+        authorizationPresent: true,
+        reason: "CLERK_AUTHORIZED_PARTY_REJECTED",
+      },
+    ]);
+    assert.ok(!JSON.stringify(diagnostics).includes(token));
+    assert.ok(!JSON.stringify(diagnostics).includes("must_not_be_logged"));
+
+    await fetch(`${baseUrl}/healthz`);
+    assert.equal(diagnostics.length, 1);
+  });
+});
 
 test("GET /me returns only the resolved internal ID and matches the contract", async () => {
   const identities: VerifiedIdentity[] = [];

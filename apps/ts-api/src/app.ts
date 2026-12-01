@@ -8,16 +8,22 @@ import {
   createResolvePrincipal,
   type UserResolver,
 } from "./middleware/resolve-principal.js";
+import {
+  createAccountDiagnostics,
+  type AccountDiagnostic,
+} from "./middleware/account-diagnostics.js";
 
 interface AppOptions {
   clerk?: Pick<ClerkMiddlewareOptions, "jwtKey">;
   resolveUser?: UserResolver;
+  accountDiagnostics?: (diagnostic: AccountDiagnostic) => void;
 }
 
 export function createApp(options: AppOptions = {}) {
   const app = express();
 
   app.disable("x-powered-by");
+  app.use(createAccountDiagnostics(options.accountDiagnostics));
   app.use(createClerkSessionMiddleware(options.clerk));
   app.use(express.json({ limit: "1mb" }));
 
