@@ -34,3 +34,25 @@ test("asset ownership requires Better Auth and restricts owner deletion", async 
     /\buser\s+User\s+@relation\(fields: \[user_id\], references: \[id\], onDelete: Restrict, onUpdate: NoAction\)/,
   );
 });
+
+test("upload sessions have required ownership, typed preferences and claim fields", async () => {
+  const schema = await schemaSource();
+  const upload = modelBody(schema, "upload_sessions");
+
+  assert.match(
+    modelBody(schema, "User"),
+    /\bupload_sessions\s+upload_sessions\[\]/,
+  );
+  assert.match(upload, /\buser_id\s+String\s*$/m);
+  assert.match(
+    upload,
+    /\buser\s+User\s+@relation\(fields: \[user_id\], references: \[id\], onDelete: Restrict, onUpdate: NoAction\)/,
+  );
+  assert.match(upload, /\bcandidate_count\s+Int\s*$/m);
+  for (const field of ["size_bytes", "min_duration_ms", "max_duration_ms"]) {
+    assert.match(upload, new RegExp(`\\b${field}\\s+BigInt\\s*$`, "m"));
+  }
+  assert.match(upload, /\bclaim_token\s+String\?/);
+  assert.match(upload, /\blease_until\s+DateTime\?/);
+  assert.doesNotMatch(upload, /\b(upload_token|clip_preferences)\b/);
+});

@@ -1,4 +1,4 @@
-// Row-level CHECK constraints live in the initial SQL migration, not this DSL.
+// Row-level CHECK constraints live in SQL migrations, not this DSL.
 // Use Prisma Migrate so those constraints are installed; do not use db push.
 generator client {
   provider        = "prisma-client"
@@ -179,17 +179,48 @@ model outbox_events {
   @@index([asset_id, created_at(sort: Desc), id(sort: Desc)], map: "outbox_events_process_asset_idx", where: raw("((task_type = 'media:process'::text) AND (queue_name = 'processing'::text))"))
 }
 
+/// Upload intent and ownership; S3 remains authoritative for uploaded parts.
+/// CHECK constraints are defined in the upload_sessions SQL migration.
+model upload_sessions {
+  id                    String    @id
+  user_id               String
+  storage_bucket        String
+  storage_key           String
+  s3_upload_id          String
+  original_filename     String
+  declared_content_type String
+  size_bytes            BigInt
+  part_size_bytes       Int
+  candidate_count       Int
+  min_duration_ms       BigInt
+  max_duration_ms       BigInt
+  status                String    @default("uploading")
+  claim_token           String?
+  lease_until           DateTime? @db.Timestamptz(6)
+  expires_at            DateTime  @db.Timestamptz(6)
+  completed_at          DateTime? @db.Timestamptz(6)
+  created_at            DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at            DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+  user                  User      @relation(fields: [user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([storage_bucket, storage_key], map: "upload_sessions_storage_unique")
+  @@index([user_id, created_at(sort: Desc)], map: "upload_sessions_owner_idx")
+  @@index([status, lease_until], map: "upload_sessions_recovery_idx")
+  @@index([expires_at], map: "upload_sessions_expiry_idx")
+}
+
 model User {
-  id            String         @id
-  name          String
-  email         String
-  emailVerified Boolean        @default(false)
-  image         String?
-  createdAt     DateTime       @default(now())
-  updatedAt     DateTime       @updatedAt
-  sessions      Session[]
-  accounts      Account[]
-  media_assets  media_assets[]
+  id              String            @id
+  name            String
+  email           String
+  emailVerified   Boolean           @default(false)
+  image           String?
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+  sessions        Session[]
+  accounts        Account[]
+  media_assets    media_assets[]
+  upload_sessions upload_sessions[]
 
   @@unique([email])
   @@map("user")

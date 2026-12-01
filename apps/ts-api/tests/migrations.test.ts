@@ -94,9 +94,11 @@ test(
             FROM "_prisma_migrations"
             WHERE finished_at IS NOT NULL
               AND rolled_back_at IS NULL
+            ORDER BY migration_name
           `);
           assert.deepEqual(history.rows, [
             { migration_name: "20261201000000_init" },
+            { migration_name: "20261201010000_upload_sessions" },
           ]);
 
           const legacy = await pool.query<{ name: string }>(`
@@ -115,7 +117,7 @@ test(
             WHERE namespace.nspname = 'public'
               AND constraint_record.contype = 'c'
           `);
-          assert.equal(checks.rows[0].count, 40);
+          assert.equal(checks.rows[0].count, 50);
         },
       );
 
@@ -136,6 +138,211 @@ test(
         INSERT INTO "user" (id, name, email, "updatedAt")
         VALUES ('owner', 'Test owner', 'owner@example.test', CURRENT_TIMESTAMP)
       `);
+      await pool.query(`
+        INSERT INTO upload_sessions (
+          id,
+          user_id,
+          storage_bucket,
+          storage_key,
+          s3_upload_id,
+          original_filename,
+          declared_content_type,
+          size_bytes,
+          part_size_bytes,
+          candidate_count,
+          min_duration_ms,
+          max_duration_ms,
+          expires_at
+        )
+        VALUES (
+          'upload', 'owner', 'test-bucket', 'upload/source.mp4', 's3-upload',
+          'source.mp4', 'video/mp4', 100, 16777216, 2, 5000, 20000,
+          now() + interval '1 day'
+        )
+      `);
+
+      const invalidUploads: Rejection[] = [
+        {
+          name: "missing upload owner",
+          sql: "UPDATE upload_sessions SET user_id = NULL",
+          code: "23502",
+        },
+        {
+          name: "unknown upload owner",
+          sql: "UPDATE upload_sessions SET user_id = 'missing'",
+          code: "23503",
+        },
+        {
+          name: "blank storage key",
+          sql: "UPDATE upload_sessions SET storage_key = ' '",
+        },
+        {
+          name: "blank S3 upload id",
+          sql: "UPDATE upload_sessions SET s3_upload_id = ''",
+        },
+        {
+          name: "unsafe filename",
+          sql: "UPDATE upload_sessions SET original_filename = '../source.mp4'",
+        },
+        {
+          name: "mismatched content type",
+          sql: "UPDATE upload_sessions SET declared_content_type = 'video/webm'",
+        },
+        {
+          name: "empty file",
+          sql: "UPDATE upload_sessions SET size_bytes = 0",
+        },
+        {
+          name: "oversized file",
+          sql: "UPDATE upload_sessions SET size_bytes = 2000000001",
+        },
+        {
+          name: "small part size",
+          sql: "UPDATE upload_sessions SET part_size_bytes = 5242879",
+        },
+        {
+          name: "client-incompatible part size",
+          sql: "UPDATE upload_sessions SET part_size_bytes = 16777217",
+        },
+        {
+          name: "zero candidates",
+          sql: "UPDATE upload_sessions SET candidate_count = 0",
+        },
+        {
+          name: "too many candidates",
+          sql: "UPDATE upload_sessions SET candidate_count = 6",
+        },
+        {
+          name: "zero minimum duration",
+          sql: "UPDATE upload_sessions SET min_duration_ms = 0",
+        },
+        {
+          name: "reversed duration range",
+          sql: "UPDATE upload_sessions SET min_duration_ms = 20001",
+        },
+        {
+          name: "excessive duration",
+          sql: "UPDATE upload_sessions SET max_duration_ms = 60001",
+        },
+        {
+          name: "unknown state",
+          sql: "UPDATE upload_sessions SET status = 'ready'",
+        },
+        {
+          name: "expiry before creation",
+          sql: "UPDATE upload_sessions SET expires_at = created_at",
+        },
+        {
+          name: "completion without claim",
+          sql: "UPDATE upload_sessions SET status = 'completing'",
+        },
+        {
+          name: "abort without claim",
+          sql: "UPDATE upload_sessions SET status = 'aborting'",
+        },
+        {
+          name: "partial claim",
+          sql: "UPDATE upload_sessions SET status = 'completing', claim_token = 'claim'",
+        },
+        {
+          name: "blank claim",
+          sql: "UPDATE upload_sessions SET status = 'completing', claim_token = '', lease_until = now() + interval '1 minute'",
+        },
+        {
+          name: "claim on idle session",
+          sql: "UPDATE upload_sessions SET claim_token = 'claim', lease_until = now() + interval '1 minute'",
+        },
+        {
+          name: "completion without timestamp",
+          sql: "UPDATE upload_sessions SET status = 'completed'",
+        },
+        {
+          name: "timestamp on unfinished session",
+          sql: "UPDATE upload_sessions SET completed_at = now()",
+        },
+        {
+          name: "deleting upload owner",
+          sql: "DELETE FROM \"user\" WHERE id = 'owner'",
+          code: "23503",
+        },
+      ];
+      for (const rejection of invalidUploads) {
+        await t.test(`upload rejects ${rejection.name}`, async () => {
+          await rollback(async (client) => {
+            await assert.rejects(
+              client.query(rejection.sql),
+              (error: unknown) =>
+                databaseError.parse(error).code === (rejection.code ?? "23514"),
+            );
+          });
+        });
+      }
+
+      await t.test(
+        "upload claim replacement fences stale database writes",
+        async () => {
+          await rollback(async (client) => {
+            await client.query(`
+            UPDATE upload_sessions
+            SET status = 'completing',
+                claim_token = 'old-claim',
+                lease_until = now() + interval '1 minute'
+            WHERE id = 'upload'
+          `);
+            // Simulate the post-expiry replacement performed by the future service.
+            await client.query(`
+            UPDATE upload_sessions
+            SET claim_token = 'new-claim',
+                lease_until = now() + interval '2 minutes'
+            WHERE id = 'upload'
+              AND claim_token = 'old-claim'
+          `);
+            const stale = await client.query(`
+            UPDATE upload_sessions
+            SET status = 'completed',
+                claim_token = NULL,
+                lease_until = NULL,
+                completed_at = now()
+            WHERE id = 'upload'
+              AND claim_token = 'old-claim'
+          `);
+            assert.equal(stale.rowCount, 0);
+            const current = await client.query(`
+            UPDATE upload_sessions
+            SET status = 'completed',
+                claim_token = NULL,
+                lease_until = NULL,
+                completed_at = now()
+            WHERE id = 'upload'
+              AND claim_token = 'new-claim'
+          `);
+            assert.equal(current.rowCount, 1);
+          });
+        },
+      );
+
+      await t.test(
+        "upload abort claim and terminal state are valid",
+        async () => {
+          await rollback(async (client) => {
+            await client.query(`
+            UPDATE upload_sessions
+            SET status = 'aborting',
+                claim_token = 'abort-claim',
+                lease_until = now() + interval '1 minute'
+            WHERE id = 'upload'
+          `);
+            await client.query(`
+            UPDATE upload_sessions
+            SET status = 'aborted',
+                claim_token = NULL,
+                lease_until = NULL
+            WHERE id = 'upload'
+              AND claim_token = 'abort-claim'
+          `);
+          });
+        },
+      );
       await pool.query(`
         INSERT INTO media_assets (
           id,
