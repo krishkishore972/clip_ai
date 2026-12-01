@@ -38,7 +38,6 @@ try {
       files: [
         join(root, "api/uploads.ts"),
         join(root, "uploads/upload-video.ts"),
-        join(root, "auth/expo-go-callback.ts"),
         join(root, "uploads/media-status-poller.ts"),
         join(root, "uploads/media-status-copy.ts"),
         join(root, "api/preparation.ts"),
@@ -57,9 +56,6 @@ try {
     [
       "--test",
       fileURLToPath(new URL("../tests/uploads.test.cjs", import.meta.url)),
-      fileURLToPath(
-        new URL("../tests/expo-go-callback.test.cjs", import.meta.url),
-      ),
       fileURLToPath(new URL("../tests/media-status.test.cjs", import.meta.url)),
       fileURLToPath(new URL("../tests/preparation.test.cjs", import.meta.url)),
     ],

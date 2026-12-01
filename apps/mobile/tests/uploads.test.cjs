@@ -66,7 +66,7 @@ function fixture(options = {}) {
       if (!url.startsWith(API)) {
         assert.equal(request.method, "PUT");
         assert.equal(request.headers["Upload-Token"], undefined);
-        assert.equal(request.headers.Authorization, undefined);
+        assert.equal(request.headers.Cookie, undefined);
         assert.ok(request.body instanceof Uint8Array);
         events.push("put");
         puts.push([...request.body]);
@@ -94,7 +94,7 @@ function fixture(options = {}) {
         );
       }
       const path = url.slice(API.length);
-      assert.equal(request.headers.Authorization, "Bearer clerk-test-token");
+      assert.equal(request.headers.Cookie, "test-session-cookie");
       events.push(`${request.method} ${path}`);
       if (path === "/uploads") {
         assert.equal(request.headers["Upload-Token"], undefined);
@@ -144,8 +144,8 @@ function fixture(options = {}) {
     async () => {
       tokenCalls++;
       return options.expireAfterCreate && tokenCalls > 1
-        ? null
-        : "clerk-test-token";
+        ? ""
+        : "test-session-cookie";
     },
   );
   return {
@@ -253,7 +253,7 @@ test("signed-out control requests never reach the network", async () => {
       calls++;
       throw new Error("unexpected network");
     },
-    async () => null,
+    async () => "",
   );
   await assert.rejects(
     api.create(file, new AbortController().signal),
@@ -280,23 +280,23 @@ test("401 is safe and is not automatically retried", async () => {
   assert.equal(calls, 1);
 });
 
-test("/me uses the current session token and returns internal identity", async () => {
+test("/me uses the current session cookie and returns the Better Auth user ID", async () => {
   let reads = 0;
   const api = createUploadApi(
     API,
     async (url, request) => {
       assert.equal(url, `${API}/me`);
-      assert.equal(request.headers.Authorization, `Bearer session-${reads}`);
+      assert.equal(request.headers.Cookie, `session-${reads}`);
       assert.equal(request.headers["Upload-Token"], undefined);
       return response(200, {
-        userId: "internal-user",
+        userId: "better-auth-user",
       });
     },
     async () => `session-${++reads}`,
   );
   for (let i = 0; i < 2; i++) {
     assert.deepEqual(await api.me(new AbortController().signal), {
-      userId: "internal-user",
+      userId: "better-auth-user",
     });
   }
   assert.equal(reads, 2);
@@ -432,7 +432,7 @@ const mediaStatus = {
   validatedAt: null,
 };
 
-test("media status only GETs the encoded API asset with fresh Clerk bearer and isolated headers", async () => {
+test("media status only GETs the encoded API asset with a fresh session cookie and isolated headers", async () => {
   let tokenReads = 0;
   let requests = 0;
   const api = createUploadApi(
@@ -445,7 +445,7 @@ test("media status only GETs the encoded API asset with fresh Clerk bearer and i
       assert.equal(request.redirect, "error");
       assert.deepEqual(request.headers, {
         Accept: "application/json",
-        Authorization: `Bearer token-${tokenReads}`,
+        Cookie: `token-${tokenReads}`,
       });
       return response(200, {
         ...mediaStatus,

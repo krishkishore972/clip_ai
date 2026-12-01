@@ -1,21 +1,19 @@
-import { useAuth } from "@clerk/expo";
-import { useHostedAuth } from "@clerk/expo/hosted-auth";
-import { isRunningInExpoGo } from "expo";
-import { getBundleOrigin } from "expo/internal/bundle-origin";
-import { getInitialURL, getLinkingURL } from "expo-linking";
-import { useEffect, useRef, useState, type ReactNode } from "react";
 import { styled } from "nativewind";
-import { ActivityIndicator, Image, ScrollView, View } from "react-native";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  ActivityIndicator,
+  Image,
+  ScrollView,
+  TextInput,
+  View,
+} from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { ActionButton, AppText, Surface } from "@/design-system";
 import { nativeColors } from "@/design-system/tokens";
 import { configuredUploadApi } from "@/lib/api/mobile-client";
 import type { Me } from "@/lib/api/generated";
-import {
-  expoGoCallback,
-  expoGoCallbackFromHost,
-} from "@/lib/auth/expo-go-callback";
+import { authClient } from "@/lib/auth/auth-client";
 
 const AuthSafeArea = styled(SafeAreaView, { className: "style" });
 
@@ -29,31 +27,203 @@ function AuthScreen({ children }: { children: ReactNode }) {
   );
 }
 
-export function AuthGate({ children }: { children: ReactNode }) {
-  const { isLoaded, isSignedIn, sessionId, getToken } = useAuth();
-  const { startHostedAuth } = useHostedAuth();
-  const [busy, setBusy] = useState(false);
+type Mode = "sign-in" | "sign-up";
+
+function SignInScreen() {
+  const [mode, setMode] = useState<Mode>("sign-in");
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState<"email" | "google" | null>(null);
   const [message, setMessage] = useState("");
+
+  async function submitEmail() {
+    if (busy) return;
+    setBusy("email");
+    setMessage("");
+    try {
+      const result =
+        mode === "sign-up"
+          ? await authClient.signUp.email({
+              email: email.trim(),
+              password,
+              name: name.trim(),
+            })
+          : await authClient.signIn.email({
+              email: email.trim(),
+              password,
+            });
+      if (result.error) {
+        setMessage(
+          mode === "sign-up"
+            ? "Could not create this account. Check the details and try again."
+            : "Sign-in failed. Check your email and password.",
+        );
+      }
+    } catch {
+      setMessage("Could not reach the sign-in service. Try again.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function submitGoogle() {
+    if (busy) return;
+    setBusy("google");
+    setMessage("");
+    try {
+      const result = await authClient.signIn.social({
+        provider: "google",
+        callbackURL: "/",
+      });
+      // Native sign-in resolves after the browser returns; the session hook
+      // takes over from here. Cancelling is not an error worth shouting about.
+      if (result.error) {
+        setMessage("Google sign-in did not complete. Try again.");
+      }
+    } catch {
+      setMessage("Could not open Google sign-in. Try again.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  const signUp = mode === "sign-up";
+  return (
+    <AuthScreen>
+      <View className="flex-1 items-center justify-center gap-5 py-12">
+        <Image
+          source={require("../../assets/images/chorus-logo.png")}
+          className="h-24 w-24"
+          resizeMode="contain"
+          accessibilityRole="image"
+          accessibilityLabel="Chorus Clip"
+        />
+        <AppText
+          variant="hero"
+          accessibilityRole="header"
+          className="text-center"
+        >
+          Welcome to{"\n"}Chorus Clip
+        </AppText>
+        <View className="rounded-full border border-border bg-card px-4 py-2">
+          <AppText variant="label" tone="accent" className="tracking-[0.14em]">
+            CUT TO THE MOMENT.
+          </AppText>
+        </View>
+      </View>
+
+      <Surface>
+        <AppText variant="heading">
+          {signUp ? "Create your account" : "Sign in"}
+        </AppText>
+        <View className="gap-2">
+          {signUp && (
+            <>
+              <AppText variant="label">Name</AppText>
+              <TextInput
+                accessibilityLabel="Name"
+                value={name}
+                onChangeText={setName}
+                editable={!busy}
+                autoComplete="name"
+                textContentType="name"
+                maxLength={120}
+                className="rounded-xl border border-border px-4 py-3 text-foreground"
+              />
+            </>
+          )}
+          <AppText variant="label">Email</AppText>
+          <TextInput
+            accessibilityLabel="Email"
+            value={email}
+            onChangeText={setEmail}
+            editable={!busy}
+            autoCapitalize="none"
+            autoComplete="email"
+            textContentType="emailAddress"
+            keyboardType="email-address"
+            maxLength={254}
+            className="rounded-xl border border-border px-4 py-3 text-foreground"
+          />
+          <AppText variant="label">Password</AppText>
+          <TextInput
+            accessibilityLabel="Password"
+            value={password}
+            onChangeText={setPassword}
+            editable={!busy}
+            secureTextEntry
+            autoCapitalize="none"
+            autoComplete={signUp ? "new-password" : "current-password"}
+            textContentType={signUp ? "newPassword" : "password"}
+            maxLength={128}
+            className="rounded-xl border border-border px-4 py-3 text-foreground"
+          />
+        </View>
+        <ActionButton
+          label={signUp ? "Create account" : "Sign in"}
+          busy={busy === "email"}
+          busyLabel={signUp ? "Creating account…" : "Signing in…"}
+          disabled={busy !== null || !email.trim() || !password}
+          onPress={submitEmail}
+        />
+        <ActionButton
+          label="Continue with Google"
+          variant="secondary"
+          busy={busy === "google"}
+          busyLabel="Opening Google…"
+          disabled={busy !== null}
+          onPress={submitGoogle}
+        />
+        <ActionButton
+          label={
+            signUp
+              ? "Already have an account? Sign in"
+              : "New here? Create an account"
+          }
+          variant="secondary"
+          disabled={busy !== null}
+          onPress={() => {
+            setMode(signUp ? "sign-in" : "sign-up");
+            setMessage("");
+          }}
+        />
+      </Surface>
+
+      {!!message && (
+        <AppText
+          tone="danger"
+          className="text-center"
+          accessibilityRole="alert"
+        >
+          {message}
+        </AppText>
+      )}
+      <AppText variant="caption" tone="secondary" className="text-center">
+        Sessions are stored securely on this device. Sign-in is required to
+        upload private videos.
+      </AppText>
+    </AuthScreen>
+  );
+}
+
+export function AuthGate({ children }: { children: ReactNode }) {
+  const { data: session, isPending } = authClient.useSession();
   const [attempt, setAttempt] = useState(0);
   const [account, setAccount] = useState<{
     sessionId: string;
+    userId: string;
     me?: Me;
     error?: string;
   } | null>(null);
-  // Clerk's getToken is a new function on every render, so it can never be an
-  // effect dependency without re-firing the effect forever. Keep the latest in a ref.
-  const getTokenRef = useRef(getToken);
-  // One provisioning request per (session, retry) pair. Without this the effect
-  // would call GET /me again after every successful account update.
+  // One account request per (session, retry) pair; /me must not loop after a
+  // successful response.
   const provisioned = useRef<string | null>(null);
+  const sessionId = session?.session.id;
+  const sessionUserId = session?.user.id;
 
   useEffect(() => {
-    getTokenRef.current = getToken;
-  }, [getToken]);
-
-  useEffect(() => {
-    if (!isLoaded || !isSignedIn || !sessionId) {
-      // Signed out: allow the next sign-in to provision again.
+    if (!sessionId || !sessionUserId) {
       provisioned.current = null;
       return;
     }
@@ -61,79 +231,27 @@ export function AuthGate({ children }: { children: ReactNode }) {
     if (provisioned.current === key) return;
     provisioned.current = key;
     const active = new AbortController();
-    // Provision/resolve the application user before exposing private screens.
+    // Resolve the API-side account before exposing private screens.
     void (async () => {
       try {
-        const me = await configuredUploadApi(() => getTokenRef.current()).me(
-          active.signal,
-        );
-        if (!active.signal.aborted) setAccount({ sessionId, me });
+        const me = await configuredUploadApi().me(active.signal);
+        if (me.userId !== sessionUserId) throw new Error("Identity mismatch");
+        if (!active.signal.aborted)
+          setAccount({ sessionId, userId: sessionUserId, me });
       } catch {
         if (!active.signal.aborted)
           setAccount({
             sessionId,
+            userId: sessionUserId,
             error:
               "Could not load your account. Check the API configuration or sign in again.",
           });
       }
     })();
     return () => active.abort();
-  }, [isLoaded, isSignedIn, sessionId, attempt]);
+  }, [sessionId, sessionUserId, attempt]);
 
-  async function authenticate() {
-    setBusy(true);
-    setMessage("");
-    let stage = "callback_lookup";
-    function reportFailure(code: string) {
-      const text = `Sign-in did not complete (${code}).`;
-      setMessage(text);
-      // Fixed diagnostic codes only: never log callback URLs or SDK errors.
-      console.warn(text);
-    }
-    try {
-      let redirectUrl: string | undefined;
-      if (isRunningInExpoGo()) {
-        // Expo Go handles exp:// links, not this project's mobile:// scheme.
-        // Return to the existing root screen; the SDK validates and redeems
-        // the callback before activating the session.
-        const callback =
-          expoGoCallback(getLinkingURL()) ??
-          expoGoCallback(await getInitialURL()) ??
-          // SDK 58's own expo-linking uses this origin rather than manifest
-          // metadata, which may be absent or disagree with a proxy/tunnel.
-          expoGoCallbackFromHost(getBundleOrigin() ?? undefined);
-        if (!callback) {
-          reportFailure("expo_go_callback_unavailable");
-          return;
-        }
-        redirectUrl = callback;
-      }
-      stage = "hosted_auth";
-      const result = await startHostedAuth(
-        redirectUrl ? { redirectUrl } : undefined,
-      );
-      if (result.createdSessionId) return;
-      if (!result.authSessionResult) {
-        reportFailure("clerk_not_ready");
-      } else if (result.authSessionResult.type === "cancel") {
-        reportFailure("browser_cancelled");
-      } else if (result.authSessionResult.type === "dismiss") {
-        reportFailure("browser_dismissed");
-      } else {
-        reportFailure("session_not_created");
-      }
-    } catch {
-      reportFailure(
-        stage === "callback_lookup"
-          ? "callback_lookup_failed"
-          : "hosted_auth_failed",
-      );
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  if (!isLoaded)
+  if (isPending)
     return (
       <AuthScreen>
         <AppText variant="heading">Chorus Clip</AppText>
@@ -145,63 +263,13 @@ export function AuthGate({ children }: { children: ReactNode }) {
         </Surface>
       </AuthScreen>
     );
-  if (!isSignedIn)
-    return (
-      <AuthSafeArea className="flex-1 bg-background">
-        <ScrollView
-          bounces={false}
-          contentContainerClassName="grow w-full max-w-[640px] self-center px-6 pb-8 pt-10"
-        >
-          <View className="flex-1 items-center justify-center gap-5 py-16">
-            <Image
-              source={require("../../assets/images/chorus-logo.png")}
-              className="h-24 w-24"
-              resizeMode="contain"
-              accessibilityRole="image"
-              accessibilityLabel="Chorus Clip"
-            />
-            <AppText
-              variant="hero"
-              accessibilityRole="header"
-              className="text-center"
-            >
-              Welcome to{"\n"}Chorus Clip
-            </AppText>
-            <View className="rounded-full border border-border bg-card px-4 py-2">
-              <AppText
-                variant="label"
-                tone="accent"
-                className="tracking-[0.14em]"
-              >
-                CUT TO THE MOMENT.
-              </AppText>
-            </View>
-          </View>
-          <View className="gap-4">
-            <ActionButton
-              label="Continue to sign in"
-              busy={busy}
-              busyLabel="Opening sign-in…"
-              onPress={authenticate}
-            />
-            <AppText variant="caption" tone="secondary" className="text-center">
-              You will finish signing in securely in your browser, then come
-              back here.
-            </AppText>
-            {!!message && (
-              <AppText
-                tone="danger"
-                className="text-center"
-                accessibilityRole="alert"
-              >
-                {message}
-              </AppText>
-            )}
-          </View>
-        </ScrollView>
-      </AuthSafeArea>
-    );
-  const current = account?.sessionId === sessionId ? account : null;
+
+  if (!session) return <SignInScreen />;
+
+  const current =
+    account?.sessionId === sessionId && account?.userId === sessionUserId
+      ? account
+      : null;
   // The signed-in navigator is the child; never wrap it in a layout View.
   if (current?.me) return <>{children}</>;
   return (
@@ -218,6 +286,11 @@ export function AuthGate({ children }: { children: ReactNode }) {
               setAccount(null);
               setAttempt((value) => value + 1);
             }}
+          />
+          <ActionButton
+            label="Sign out"
+            variant="secondary"
+            onPress={() => void authClient.signOut()}
           />
         </>
       ) : (

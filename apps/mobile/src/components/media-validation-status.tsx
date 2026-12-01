@@ -1,6 +1,5 @@
-import { useAuth } from "@clerk/expo";
 import { useFocusEffect } from "expo-router";
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useState, useSyncExternalStore } from "react";
 import { AppState } from "react-native";
 
 import { ActionButton, AppText, StatusBadge, Surface } from "@/design-system";
@@ -10,36 +9,15 @@ import { createMediaStatusPoller } from "@/lib/uploads/media-status-poller";
 import { MediaPreparationStatus } from "./media-preparation-status";
 
 export function MediaValidationStatus({ assetId }: { assetId: string }) {
-  const { getToken, isSignedIn, sessionId } = useAuth();
-  if (!isSignedIn || !sessionId) return null;
-  return (
-    <ValidationStatusCard
-      key={`${sessionId}:${assetId}`}
-      assetId={assetId}
-      getToken={getToken}
-    />
-  );
+  return <ValidationStatusCard key={assetId} assetId={assetId} />;
 }
 
-function ValidationStatusCard({
-  assetId,
-  getToken,
-}: {
-  assetId: string;
-  getToken: () => Promise<string | null>;
-}) {
+function ValidationStatusCard({ assetId }: { assetId: string }) {
   const [poller] = useState(() =>
     createMediaStatusPoller((signal) =>
-      configuredUploadApi(getToken).mediaStatus(assetId, signal),
+      configuredUploadApi().mediaStatus(assetId, signal),
     ),
   );
-  // Clerk changes this function's identity on render. Replace only the reader,
-  // without recreating the controller or starting another polling request.
-  useEffect(() => {
-    poller.setRead((signal) =>
-      configuredUploadApi(getToken).mediaStatus(assetId, signal),
-    );
-  }, [assetId, getToken, poller]);
   const snapshot = useSyncExternalStore(
     poller.subscribe,
     poller.getSnapshot,
@@ -109,7 +87,7 @@ function ValidationStatusCard({
       </Surface>
       {snapshot.status?.status === "ready" &&
         !snapshot.authenticationRequired && (
-          <MediaPreparationStatus assetId={assetId} getToken={getToken} />
+          <MediaPreparationStatus assetId={assetId} />
         )}
     </>
   );

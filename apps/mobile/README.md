@@ -1,12 +1,12 @@
 # Chorus Clip mobile
 
-Expo SDK 58 / React Native application for private video uploads and validation status, with Clerk sign-in and branded Home, Upload and Account screens. The separate Next.js web starter is retained; this native client is the current product path.
+Expo SDK 58 / React Native application for private video uploads and validation status, with Better Auth sign-in and branded Home, Upload and Account screens. The separate Next.js web starter is retained; this native client is the current product path.
 
-**Last reviewed:** 2026-11-20. **Evidence:** [V] source/automated checks or the developer's real-device logs and UI confirmation; [U] unverified behavior. This is a development slice, not a production-ready editor.
+**Last reviewed:** 2026-12-01. **Evidence:** [V] source/automated checks or the real-device logs and UI confirmation; [U] unverified behavior. This is a development slice, not a production-ready editor.
 
 ## What works
 
-[V] The real-device happy path has been verified:
+[V] Automated checks cover the Better Auth session client, authenticated request headers and the API client parsers. [U] The historical real-device flow below was verified with Clerk and has not been re-verified with Better Auth; the upload and validation routes still live in the Go API and still require Clerk bearer tokens:
 
 ```text
 Clerk sign-in → private multipart S3 upload → PostgreSQL/outbox
@@ -26,22 +26,22 @@ Run commands below from the repository root unless stated otherwise. Use Node.js
 pnpm install --frozen-lockfile
 ```
 
-Create a local environment file from the [mobile example](.env.example) only if one does not already exist. Preserve your existing Clerk setup and keys. Configure:
+Create a local environment file from the [mobile example](.env.example) only if one does not already exist. Configure:
 
 ```dotenv
 EXPO_PUBLIC_API_URL=http://YOUR_COMPUTER_LAN_IP:8080
-EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY=YOUR_CLERK_PUBLISHABLE_KEY
 ```
 
-- The API URL must be reachable from the phone. On a physical device, `localhost` points to the phone, not the Go API host.
+- The API URL must point at the TypeScript API (`apps/ts-api`), which owns `/api/auth` and `/me`.
+- The URL must be reachable from the phone. On a physical device, `localhost` points to the phone, not the API host.
 - Keep the phone/computer on the same LAN and allow the required local-network/firewall access. Prefer HTTPS; native development builds may need explicit local HTTP configuration.
-- Public environment values are bundled into the client. Never add AWS credentials, database/Redis URLs, Clerk secret keys, upload-signing secrets or upload tokens.
-- The publishable key must match the Clerk application configured on the backend. Do not recreate/reinitialize Clerk to troubleshoot an existing installation.
+- Public environment values are bundled into the client. Never add AWS credentials, database/Redis URLs, Better Auth secrets, upload-signing secrets or upload tokens.
+- Better Auth cookies are stored with `expo-secure-store`; sign-in creates the session, and every product request sends the stored cookie explicitly.
 - Restart Expo after changing environment configuration.
 
 ## Start the backend and Expo
 
-Configure PostgreSQL, Redis, private S3/IAM, Clerk and migration status first using the [root backend guide](../../README.md#backend-setup). Migrations 00001–00005 were applied to the existing development DB, but this does not establish migration state on another database.
+Configure PostgreSQL, Redis and private S3/IAM first using the [root backend guide](../../README.md#backend-setup). The Go API migrations 00001–00005 were applied to the existing development DB, but the new TypeScript API uses its own Prisma migration history; that does not establish state on another database. [U] Upload routes still run on the Go API, so a Better Auth session cannot yet authorize an upload.
 
 Run these in separate terminals from the repository root:
 

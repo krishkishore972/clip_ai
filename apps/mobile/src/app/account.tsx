@@ -1,27 +1,28 @@
-import { useClerk, useUser } from "@clerk/expo";
 import { styled } from "nativewind";
 import { useState } from "react";
 import { Image, ScrollView, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { ActionButton, AppText, Surface } from "@/design-system";
+import { authClient } from "@/lib/auth/auth-client";
 
 const ScreenSafeArea = styled(SafeAreaView, { className: "style" });
 
 export default function AccountScreen() {
-  const { user } = useUser();
-  const { signOut } = useClerk();
+  const { data: session } = authClient.useSession();
+  const user = session?.user;
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
 
-  const name = user?.fullName ?? user?.firstName ?? "Chorus Clip member";
-  const email = user?.primaryEmailAddress?.emailAddress ?? "Signed in";
+  const name = user?.name ?? "Chorus Clip member";
+  const email = user?.email ?? "Signed in";
 
   async function logout() {
     setBusy(true);
     setMessage("");
     try {
-      await signOut();
+      const result = await authClient.signOut();
+      if (result.error) throw new Error(result.error.message);
     } catch {
       setMessage("Could not sign out. Please try again.");
     } finally {
@@ -51,9 +52,9 @@ export default function AccountScreen() {
         >
           <Surface>
             <View className="flex-row items-center gap-4">
-              {user?.imageUrl ? (
+              {user?.image ? (
                 <Image
-                  source={{ uri: user.imageUrl }}
+                  source={{ uri: user.image }}
                   className="h-16 w-16 rounded-full"
                   resizeMode="cover"
                   accessibilityIgnoresInvertColors

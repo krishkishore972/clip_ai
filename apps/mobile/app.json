@@ -22,7 +22,6 @@
       "favicon": "./assets/images/chorus-logo.png"
     },
     "plugins": [
-      "@clerk/expo",
       "expo-router",
       [
         "expo-splash-screen",

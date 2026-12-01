@@ -1,24 +1,25 @@
-import { useUser } from "@clerk/expo";
 import { router } from "expo-router";
 import { styled } from "nativewind";
 import { Image, Pressable, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { ActionButton, AppText } from "@/design-system";
+import { authClient } from "@/lib/auth/auth-client";
 
 const ScreenSafeArea = styled(SafeAreaView, { className: "style" });
 
 function accountInitial(
-  firstName: string | null | undefined,
+  name: string | null | undefined,
   email: string | null | undefined,
 ) {
-  return (firstName?.[0] ?? email?.[0] ?? "C").toUpperCase();
+  return (name?.[0] ?? email?.[0] ?? "C").toUpperCase();
 }
 
 export default function HomeScreen() {
-  const { user } = useUser();
-  const email = user?.primaryEmailAddress?.emailAddress;
-  const initial = accountInitial(user?.firstName, email);
+  const { data: session } = authClient.useSession();
+  const user = session?.user;
+  const email = user?.email;
+  const initial = accountInitial(user?.name, email);
 
   return (
     <View className="flex-1 bg-background">
@@ -33,9 +34,9 @@ export default function HomeScreen() {
             onPress={() => router.navigate("/account")}
             className="h-11 w-11 items-center justify-center overflow-hidden rounded-full bg-secondary"
           >
-            {user?.imageUrl ? (
+            {user?.image ? (
               <Image
-                source={{ uri: user.imageUrl }}
+                source={{ uri: user.image }}
                 className="h-11 w-11"
                 resizeMode="cover"
                 accessibilityIgnoresInvertColors

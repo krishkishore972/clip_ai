@@ -7,27 +7,21 @@ import { configuredPreparationApi } from "@/lib/api/mobile-client";
 import { preparationCopy } from "@/lib/uploads/preparation-copy";
 import { createPreparationPoller } from "@/lib/uploads/preparation-poller";
 
-export function MediaPreparationStatus({
-  assetId,
-  getToken,
-}: {
-  assetId: string;
-  getToken: () => Promise<string | null>;
-}) {
+export function MediaPreparationStatus({ assetId }: { assetId: string }) {
   const [poller] = useState(() =>
     createPreparationPoller(
-      (signal) => configuredPreparationApi(getToken).status(assetId, signal),
-      (signal) => configuredPreparationApi(getToken).ensure(assetId, signal),
+      (signal) => configuredPreparationApi().status(assetId, signal),
+      (signal) => configuredPreparationApi().ensure(assetId, signal),
     ),
   );
   useEffect(() => {
     poller.setRead((signal) =>
-      configuredPreparationApi(getToken).status(assetId, signal),
+      configuredPreparationApi().status(assetId, signal),
     );
     poller.setEnsure((signal) =>
-      configuredPreparationApi(getToken).ensure(assetId, signal),
+      configuredPreparationApi().ensure(assetId, signal),
     );
-  }, [assetId, getToken, poller]);
+  }, [assetId, poller]);
   const snapshot = useSyncExternalStore(
     poller.subscribe,
     poller.getSnapshot,

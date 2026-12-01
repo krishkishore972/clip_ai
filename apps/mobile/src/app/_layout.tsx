@@ -1,5 +1,3 @@
-import { ClerkProvider } from "@clerk/expo";
-import { tokenCache } from "@clerk/expo/token-cache";
 import { DarkTheme, ThemeProvider } from "expo-router";
 import { Tabs } from "expo-router/js-tabs";
 import { useFonts } from "expo-font";
@@ -14,14 +12,6 @@ import { nativeColors } from "@/design-system/tokens";
 
 import { GluestackUIProvider } from "@/components/ui/gluestack-ui-provider";
 import "@/src/global.css";
-
-const publishableKey = process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY ?? "";
-
-if (!publishableKey) {
-  throw new Error(
-    "Missing EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY. Add your key to .env.local.\nRun: 1) clerk auth login  2) clerk link  3) clerk env pull — then restart the dev server.",
-  );
-}
 
 SplashScreen.preventAutoHideAsync();
 
@@ -49,33 +39,31 @@ export default function RootLayout() {
   }
   return (
     <GluestackUIProvider mode="dark">
-      <ClerkProvider publishableKey={publishableKey} tokenCache={tokenCache}>
-        <ThemeProvider
-          value={{
-            ...DarkTheme,
-            colors: {
-              ...DarkTheme.colors,
-              background: nativeColors.background,
-              card: nativeColors.card,
-              primary: nativeColors.primary,
-            },
-          }}
-        >
-          <AuthGate>
-            {/* AuthGate only mounts this navigator for a provisioned session, so
-                the first tab (Home) is always the signed-in landing screen. */}
-            <Tabs
-              backBehavior="history"
-              screenOptions={{ headerShown: false }}
-              tabBar={(props) => <FloatingTabBar {...props} />}
-            >
-              <Tabs.Screen name="index" options={{ title: "Home" }} />
-              <Tabs.Screen name="upload" options={{ title: "Upload" }} />
-              <Tabs.Screen name="account" options={{ title: "Account" }} />
-            </Tabs>
-          </AuthGate>
-        </ThemeProvider>
-      </ClerkProvider>
+      <ThemeProvider
+        value={{
+          ...DarkTheme,
+          colors: {
+            ...DarkTheme.colors,
+            background: nativeColors.background,
+            card: nativeColors.card,
+            primary: nativeColors.primary,
+          },
+        }}
+      >
+        <AuthGate>
+          {/* AuthGate only mounts this navigator for a provisioned session, so
+              the first tab (Home) is always the signed-in landing screen. */}
+          <Tabs
+            backBehavior="history"
+            screenOptions={{ headerShown: false }}
+            tabBar={(props) => <FloatingTabBar {...props} />}
+          >
+            <Tabs.Screen name="index" options={{ title: "Home" }} />
+            <Tabs.Screen name="upload" options={{ title: "Upload" }} />
+            <Tabs.Screen name="account" options={{ title: "Account" }} />
+          </Tabs>
+        </AuthGate>
+      </ThemeProvider>
     </GluestackUIProvider>
   );
 }

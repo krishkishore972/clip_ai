@@ -66,7 +66,7 @@ test("preparation parser rejects mismatched identity, state, counters, dates and
     ),
   );
 });
-test("preparation calls bearer-only API, explicit ensure has no body, never fetches signed S3", async () => {
+test("preparation sends the session cookie, explicit ensure has no body, never fetches signed S3", async () => {
   const requests = [];
   let tokens = 0;
   const api = createPreparationApi(
@@ -86,7 +86,7 @@ test("preparation calls bearer-only API, explicit ensure has no body, never fetc
     assert.equal(url, "https://api.invalid/media/asset-1/preparation");
     assert.deepEqual(init.headers, {
       Accept: "application/json",
-      Authorization: `Bearer token-${i + 1}`,
+      Cookie: `token-${i + 1}`,
     });
     assert.equal(init.body, undefined);
     assert.equal(init.credentials, "omit");
@@ -141,7 +141,7 @@ test("preparation never sends request after auth/cancellation failure", async ()
     async () => {
       calls++;
     },
-    async () => null,
+    async () => "",
   );
   await assert.rejects(
     api.status("asset-1", new AbortController().signal),

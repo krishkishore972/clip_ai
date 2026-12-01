@@ -1,30 +1,22 @@
 import express, { type RequestHandler } from "express";
-import type { ClerkMiddlewareOptions } from "@clerk/express";
-import { me } from "./handlers/me.js";
-import { createClerkSessionMiddleware } from "./middleware/clerk-session.js";
-import { errorHandler } from "./middleware/error-handler.js";
-import { requireSession } from "./middleware/require-session.js";
-import {
-  createResolvePrincipal,
-  type UserResolver,
-} from "./middleware/resolve-principal.js";
-import {
-  createAccountDiagnostics,
-  type AccountDiagnostic,
-} from "./middleware/account-diagnostics.js";
 import { toNodeHandler } from "better-auth/node";
+import { me } from "./handlers/me.js";
+import {
+  createRequireSession,
+  type SessionReader,
+} from "./middleware/better-auth-session.js";
+import { errorHandler } from "./middleware/error-handler.js";
 import { auth } from "./lib/auth.js";
 
 interface AppOptions {
-  clerk?: Pick<ClerkMiddlewareOptions, "jwtKey">;
-  resolveUser?: UserResolver;
-  accountDiagnostics?: (diagnostic: AccountDiagnostic) => void;
+  readSession?: SessionReader;
 }
 
 export function createApp(options: AppOptions = {}) {
   const app = express();
 
-  app.disable("x-powered-by");  
+  app.disable("x-powered-by");
+  // Better Auth must receive the raw request body before the JSON parser.
   app.all("/api/auth/{*any}", toNodeHandler(auth));
   app.use(express.json({ limit: "1mb" }));
 
@@ -32,12 +24,7 @@ export function createApp(options: AppOptions = {}) {
     res.status(204).end();
   });
 
-  app.get(
-    "/me",
-    requireSession,
-    createResolvePrincipal(options.resolveUser),
-    me,
-  );
+  app.get("/me", createRequireSession(options.readSession), me);
 
   const notFound: RequestHandler = (_req, res) => {
     res.status(404).json({

@@ -106,7 +106,10 @@ export function parseMediaStatus(
 export function createUploadApi(
   baseUrl: string,
   fetcher: typeof fetch = fetch,
-  getToken: () => Promise<string | null>,
+  // Better Auth stores the session cookie in SecureStore; the client returns
+  // it as a Cookie header value. Set with credentials "omit" so a browser does
+  // not merge its own cookies into the request.
+  getCookie: () => Promise<string>,
 ) {
   let base: URL;
   try {
@@ -143,6 +146,7 @@ export function createUploadApi(
         ...init,
         signal: controller.signal,
         redirect: "error",
+        credentials: "omit",
       });
       return await consume(response);
     } catch (error) {
@@ -165,15 +169,15 @@ export function createUploadApi(
 
   async function authorization(signal: AbortSignal) {
     signal.throwIfAborted();
-    let token: string | null;
+    let cookie: string;
     try {
-      token = await getToken();
+      cookie = await getCookie();
     } catch {
       throw new AuthenticationRequired();
     }
     signal.throwIfAborted();
-    if (!token) throw new AuthenticationRequired();
-    return { Authorization: `Bearer ${token}` };
+    if (!cookie.trim()) throw new AuthenticationRequired();
+    return { Cookie: cookie };
   }
 
   async function request<T>(

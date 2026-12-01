@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { useAuth } from "@clerk/expo";
 import { AppState, TextInput, View } from "react-native";
 
 import {
@@ -27,7 +26,6 @@ const statusLabels = {
 };
 
 export function UploadForm() {
-  const { getToken } = useAuth();
   const [selected, setSelected] = useState<SelectedVideo | null>(null);
   const [operation, setOperation] = useState<"selecting" | "uploading" | null>(
     null,
@@ -102,7 +100,7 @@ export function UploadForm() {
         "[upload] using API base",
         process.env.EXPO_PUBLIC_API_URL ?? "(EXPO_PUBLIC_API_URL is unset)",
       );
-      const api = configuredUploadApi(getToken);
+      const api = configuredUploadApi();
       const completed = await uploadVideo({
         api,
         file: { ...selected.metadata, clipPreferences },

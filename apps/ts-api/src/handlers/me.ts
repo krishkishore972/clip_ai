@@ -1,5 +1,5 @@
 import type { Request, RequestHandler } from "express";
-import type { PrincipalLocals } from "../middleware/resolve-principal.js";
+import type { PrincipalLocals } from "../middleware/better-auth-session.js";
 import { principalSchema } from "../auth/schemas.js";
 
 export const me: RequestHandler<
@@ -13,7 +13,6 @@ export const me: RequestHandler<
   const result = principalSchema.safeParse(res.locals.principal);
 
   if (!result.success) {
-    res.setHeader("WWW-Authenticate", "Bearer");
     res.status(401).json({
       code: "UNAUTHENTICATED",
       message: "Sign in to continue.",

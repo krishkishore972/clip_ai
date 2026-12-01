@@ -91,7 +91,7 @@ export function parsePreparationStatus(
 export function createPreparationApi(
   baseUrl: string,
   fetcher: typeof fetch,
-  getToken: () => Promise<string | null>,
+  getCookie: () => Promise<string>,
 ) {
   let base: URL;
   try {
@@ -123,21 +123,21 @@ export function createPreparationApi(
     signal.addEventListener("abort", abort, { once: true });
     const timer = setTimeout(abort, 30_000);
     try {
-      let token: string | null;
+      let cookie: string;
       try {
-        token = await getToken();
+        cookie = await getCookie();
       } catch {
         throw new AuthenticationRequired();
       }
       controller.signal.throwIfAborted();
-      if (!token) throw new AuthenticationRequired();
+      if (!cookie.trim()) throw new AuthenticationRequired();
       const response = await fetcher(
         `${base.toString().replace(/\/$/, "")}/media/${encodeURIComponent(assetId)}/${endpoint}`,
         {
           method,
           headers: {
             Accept: "application/json",
-            Authorization: `Bearer ${token}`,
+            Cookie: cookie,
           },
           credentials: "omit",
           cache: "no-store",

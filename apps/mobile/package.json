@@ -4,7 +4,6 @@
   "main": "expo-router/entry",
   "dependencies": {
     "@better-auth/expo": "^1.7.29",
-    "@clerk/expo": "^4.16.0",
     "@expo/html-elements": "^0.12.5",
     "@expo/ui": "~58.0.28",
     "@gluestack-ui/core": "^5.0.15",
