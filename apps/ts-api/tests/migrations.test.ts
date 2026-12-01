@@ -1,0 +1,671 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { test } from "node:test";
+import { Pool, type PoolClient } from "pg";
+import { z } from "zod";
+
+const run = promisify(execFile);
+const connectionString = process.env.TS_API_MIGRATION_TEST_DATABASE_URL;
+const packageDirectory = fileURLToPath(new URL("../", import.meta.url));
+const databaseError = z.object({
+  code: z.string(),
+  constraint: z.string().optional(),
+});
+
+interface Rejection {
+  name: string;
+  sql: string;
+  values?: unknown[];
+  code?: string;
+}
+
+test(
+  "fresh Prisma migration enforces ownership and media CHECK constraints",
+  { skip: !connectionString, timeout: 60_000 },
+  async (t) => {
+    const url = new URL(connectionString!);
+    if (
+      !["postgres:", "postgresql:"].includes(url.protocol) ||
+      !["127.0.0.1", "localhost"].includes(url.hostname) ||
+      !/^\/ts_api_migration_test_[a-z0-9]+$/.test(url.pathname) ||
+      !url.port ||
+      url.port === "5432" ||
+      url.search ||
+      url.hash
+    ) {
+      throw new Error(
+        "Use an explicit disposable local migration-test database",
+      );
+    }
+
+    const pool = new Pool({
+      connectionString,
+      connectionTimeoutMillis: 5_000,
+      statement_timeout: 5_000,
+    });
+
+    async function prisma(...args: string[]) {
+      return run("pnpm", ["exec", "prisma", ...args], {
+        cwd: packageDirectory,
+        env: { ...process.env, DATABASE_URL: connectionString },
+        timeout: 20_000,
+      });
+    }
+
+    async function rollback(
+      operation: (client: PoolClient) => Promise<void>,
+    ): Promise<void> {
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        await operation(client);
+      } finally {
+        try {
+          await client.query("ROLLBACK");
+        } finally {
+          client.release();
+        }
+      }
+    }
+
+    try {
+      const target = await pool.query<{ database: string; tables: number }>(`
+        SELECT
+          current_database() AS database,
+          (
+            SELECT count(*)::integer
+            FROM information_schema.tables
+            WHERE table_schema = 'public'
+          ) AS tables
+      `);
+      assert.equal(target.rows[0].database, url.pathname.slice(1));
+      assert.equal(target.rows[0].tables, 0, "Test database must be empty");
+
+      await t.test(
+        "deploys once and records only Prisma migration history",
+        async () => {
+          await prisma("migrate", "deploy");
+          await prisma("migrate", "deploy");
+
+          const history = await pool.query<{ migration_name: string }>(`
+            SELECT migration_name
+            FROM "_prisma_migrations"
+            WHERE finished_at IS NOT NULL
+              AND rolled_back_at IS NULL
+          `);
+          assert.deepEqual(history.rows, [
+            { migration_name: "20261201000000_init" },
+          ]);
+
+          const legacy = await pool.query<{ name: string }>(`
+            SELECT table_name AS name
+            FROM information_schema.tables
+            WHERE table_schema = 'public'
+              AND table_name IN ('users', 'goose_db_version')
+          `);
+          assert.equal(legacy.rowCount, 0);
+
+          const checks = await pool.query<{ count: number }>(`
+            SELECT count(*)::integer AS count
+            FROM pg_constraint AS constraint_record
+            JOIN pg_namespace AS namespace
+              ON namespace.oid = constraint_record.connamespace
+            WHERE namespace.nspname = 'public'
+              AND constraint_record.contype = 'c'
+          `);
+          assert.equal(checks.rows[0].count, 40);
+        },
+      );
+
+      await t.test("deployed structural schema matches Prisma", async () => {
+        // Prisma ignores unsupported CHECKs in diff; the separate count and
+        // rejection tests below verify that they really exist and execute.
+        await prisma(
+          "migrate",
+          "diff",
+          "--from-config-datasource",
+          "--to-schema",
+          "prisma/schema.prisma",
+          "--exit-code",
+        );
+      });
+
+      await pool.query(`
+        INSERT INTO "user" (id, name, email, "updatedAt")
+        VALUES ('owner', 'Test owner', 'owner@example.test', CURRENT_TIMESTAMP)
+      `);
+      await pool.query(`
+        INSERT INTO media_assets (
+          id,
+          storage_bucket,
+          storage_key,
+          declared_content_type,
+          size_bytes,
+          user_id
+        )
+        SELECT
+          id,
+          'test-bucket',
+          id || '.mp4',
+          'video/mp4',
+          100,
+          'owner'
+        FROM unnest(
+          ARRAY['asset', 'prepared', 'transcribed', 'curated']
+        ) AS assets(id)
+      `);
+      await pool.query(`
+        INSERT INTO outbox_events (
+          id,
+          asset_id,
+          task_type,
+          queue_name,
+          payload,
+          dedupe_key
+        )
+        VALUES ('event', 'asset', 'media:validate', 'validation', '{}', 'event')
+      `);
+      await pool.query(`
+        INSERT INTO media_preparations (asset_id)
+        VALUES ('prepared')
+      `);
+      await pool.query(`
+        INSERT INTO media_transcript_files (
+          asset_id,
+          requested_language,
+          storage_bucket,
+          audio_key,
+          audio_sha256,
+          audio_size_bytes,
+          audio_start_ms,
+          source_duration_ms
+        )
+        VALUES (
+          'transcribed', 'multi', 'test-bucket', 'audio.wav', repeat('a', 64),
+          100, 0, 100000
+        )
+      `);
+      await pool.query(`
+        INSERT INTO media_curation_jobs (
+          asset_id, candidate_count, min_duration_ms, max_duration_ms
+        )
+        VALUES ('curated', 5, 1000, 60000)
+      `);
+      await pool.query(`
+        INSERT INTO media_curation_candidates (
+          id,
+          asset_id,
+          candidate_index,
+          start_word_index,
+          end_word_index_exclusive,
+          start_ms,
+          end_ms,
+          title,
+          hook,
+          reason
+        )
+        VALUES ('candidate', 'curated', 0, 0, 10, 0, 10000, 'Title', 'Hook', 'Reason')
+      `);
+
+      const invalid: Rejection[] = [
+        {
+          name: "asset requires owner",
+          sql: "UPDATE media_assets SET user_id = NULL",
+          code: "23502",
+        },
+        {
+          name: "owner must exist",
+          sql: "UPDATE media_assets SET user_id = 'unknown'",
+          code: "23503",
+        },
+        {
+          name: "owned user cannot be deleted",
+          sql: "DELETE FROM \"user\" WHERE id = 'owner'",
+          code: "23503",
+        },
+        {
+          name: "owner cannot be blank",
+          sql: "UPDATE media_assets SET user_id = ''",
+        },
+        {
+          name: "asset ID cannot be blank",
+          sql: "UPDATE media_assets SET id = '' WHERE id = 'asset'",
+        },
+        {
+          name: "bucket cannot be blank",
+          sql: "UPDATE media_assets SET storage_bucket = ''",
+        },
+        {
+          name: "object key cannot be blank",
+          sql: "UPDATE media_assets SET storage_key = '' WHERE id = 'asset'",
+        },
+        {
+          name: "size must be positive",
+          sql: "UPDATE media_assets SET size_bytes = 0",
+        },
+        {
+          name: "duration must be positive",
+          sql: "UPDATE media_assets SET duration_ms = -1",
+        },
+        {
+          name: "dimensions must be positive",
+          sql: "UPDATE media_assets SET width = 0, height = -1",
+        },
+        {
+          name: "asset status is closed",
+          sql: "UPDATE media_assets SET status = 'unknown'",
+        },
+        {
+          name: "FPS fields must be paired",
+          sql: "UPDATE media_assets SET fps_num = 30",
+        },
+        {
+          name: "FPS must be positive",
+          sql: "UPDATE media_assets SET fps_num = 30, fps_den = 0",
+        },
+        {
+          name: "ready requires metadata",
+          sql: "UPDATE media_assets SET status = 'ready'",
+        },
+        {
+          name: "validation attempts bounded",
+          sql: "UPDATE media_assets SET validation_attempts = 5",
+        },
+        {
+          name: "validation claim requires lease",
+          sql: "UPDATE media_assets SET status = 'validating', validation_claim_token = 'claim'",
+        },
+        {
+          name: "validation claim requires validating state",
+          sql: "UPDATE media_assets SET validation_claim_token = 'claim', validation_lease_until = now()",
+        },
+        {
+          name: "probe JSON must be object",
+          sql: "UPDATE media_assets SET probed_metadata = '[]'",
+        },
+        {
+          name: "outbox payload must be object",
+          sql: "UPDATE outbox_events SET payload = '[]'",
+        },
+        {
+          name: "dispatch attempts nonnegative",
+          sql: "UPDATE outbox_events SET dispatch_attempts = -1",
+        },
+        {
+          name: "task type cannot be blank",
+          sql: "UPDATE outbox_events SET task_type = ''",
+        },
+        {
+          name: "queue cannot be blank",
+          sql: "UPDATE outbox_events SET queue_name = ''",
+        },
+        {
+          name: "dedupe key cannot be blank",
+          sql: "UPDATE outbox_events SET dedupe_key = ''",
+        },
+        {
+          name: "preparation version supported",
+          sql: "UPDATE media_preparations SET pipeline_version = 2",
+        },
+        {
+          name: "preparation status closed",
+          sql: "UPDATE media_preparations SET status = 'unknown'",
+        },
+        {
+          name: "preparation attempts bounded",
+          sql: "UPDATE media_preparations SET attempts = 3",
+        },
+        {
+          name: "preparation error code sanitized",
+          sql: "UPDATE media_preparations SET failure_code = 'private raw error'",
+        },
+        {
+          name: "preparing requires claim",
+          sql: "UPDATE media_preparations SET status = 'preparing'",
+        },
+        {
+          name: "preparation claim cannot appear in pending",
+          sql: `
+            UPDATE media_preparations
+            SET claim_token = 'claim',
+                lease_until = now(),
+                output_id = repeat('b', 32),
+                attempts = 1
+          `,
+        },
+        {
+          name: "preparation ready requires artifacts",
+          sql: "UPDATE media_preparations SET status = 'ready', attempts = 1",
+        },
+        {
+          name: "preparation failure requires code",
+          sql: "UPDATE media_preparations SET status = 'failed'",
+        },
+        {
+          name: "transcription status closed",
+          sql: "UPDATE media_transcript_files SET status = 'unknown'",
+        },
+        {
+          name: "transcription attempts bounded",
+          sql: "UPDATE media_transcript_files SET attempts = -1",
+        },
+        {
+          name: "transcription language supported",
+          sql: "UPDATE media_transcript_files SET requested_language = 'unknown'",
+        },
+        {
+          name: "audio digest is SHA-256",
+          sql: "UPDATE media_transcript_files SET audio_sha256 = 'bad'",
+        },
+        {
+          name: "audio size positive",
+          sql: "UPDATE media_transcript_files SET audio_size_bytes = 0",
+        },
+        {
+          name: "audio offset bounded",
+          sql: "UPDATE media_transcript_files SET audio_start_ms = 86400001",
+        },
+        {
+          name: "source duration bounded",
+          sql: "UPDATE media_transcript_files SET source_duration_ms = 7200001",
+        },
+        {
+          name: "transcript recovery nonnegative",
+          sql: "UPDATE media_transcript_files SET recovery_generation = -1",
+        },
+        {
+          name: "transcribing requires claim",
+          sql: "UPDATE media_transcript_files SET status = 'transcribing'",
+        },
+        {
+          name: "transcript ready requires result",
+          sql: "UPDATE media_transcript_files SET status = 'ready', attempts = 1",
+        },
+        {
+          name: "unpublished result forbidden",
+          sql: "UPDATE media_transcript_files SET transcript_key = 'premature.json'",
+        },
+        {
+          name: "transcript failure requires code",
+          sql: "UPDATE media_transcript_files SET status = 'failed'",
+        },
+        {
+          name: "candidate count lower bound",
+          sql: "UPDATE media_curation_jobs SET candidate_count = 0",
+        },
+        {
+          name: "candidate count upper bound",
+          sql: "UPDATE media_curation_jobs SET candidate_count = 6",
+        },
+        {
+          name: "minimum clip duration positive",
+          sql: "UPDATE media_curation_jobs SET min_duration_ms = 0",
+        },
+        {
+          name: "maximum clip duration ordered",
+          sql: "UPDATE media_curation_jobs SET max_duration_ms = 999",
+        },
+        {
+          name: "maximum clip duration bounded",
+          sql: "UPDATE media_curation_jobs SET max_duration_ms = 60001",
+        },
+        {
+          name: "curation status closed",
+          sql: "UPDATE media_curation_jobs SET status = 'unknown'",
+        },
+        {
+          name: "curation attempts nonnegative",
+          sql: "UPDATE media_curation_jobs SET attempts = -1",
+        },
+        {
+          name: "curation recovery nonnegative",
+          sql: "UPDATE media_curation_jobs SET recovery_generation = -1",
+        },
+        {
+          name: "curation model required",
+          sql: "UPDATE media_curation_jobs SET model = ''",
+        },
+        {
+          name: "prompt version format",
+          sql: "UPDATE media_curation_jobs SET prompt_version = 'unknown'",
+        },
+        {
+          name: "snapshot cannot be partial",
+          sql: "UPDATE media_curation_jobs SET transcript_bucket = 'test-bucket'",
+        },
+        {
+          name: "running curation requires claim",
+          sql: "UPDATE media_curation_jobs SET status = 'running'",
+        },
+        {
+          name: "terminal curation requires completion",
+          sql: "UPDATE media_curation_jobs SET status = 'failed', failure_code = 'FAILED'",
+        },
+        {
+          name: "pending curation has no completion",
+          sql: "UPDATE media_curation_jobs SET completed_at = now()",
+        },
+        {
+          name: "curation failure requires code",
+          sql: "UPDATE media_curation_jobs SET status = 'failed', completed_at = now()",
+        },
+        {
+          name: "candidate ID format",
+          sql: "UPDATE media_curation_candidates SET id = 'bad id'",
+        },
+        {
+          name: "candidate order bound",
+          sql: "UPDATE media_curation_candidates SET candidate_index = 5",
+        },
+        {
+          name: "word start nonnegative",
+          sql: "UPDATE media_curation_candidates SET start_word_index = -1",
+        },
+        {
+          name: "word range half-open",
+          sql: "UPDATE media_curation_candidates SET end_word_index_exclusive = 0",
+        },
+        {
+          name: "word range bounded",
+          sql: "UPDATE media_curation_candidates SET end_word_index_exclusive = 12001",
+        },
+        {
+          name: "candidate start nonnegative",
+          sql: "UPDATE media_curation_candidates SET start_ms = -1",
+        },
+        {
+          name: "candidate time range positive",
+          sql: "UPDATE media_curation_candidates SET end_ms = 0",
+        },
+        {
+          name: "candidate duration bounded",
+          sql: "UPDATE media_curation_candidates SET end_ms = 60001",
+        },
+        {
+          name: "candidate title required",
+          sql: "UPDATE media_curation_candidates SET title = ' '",
+        },
+        {
+          name: "candidate metadata bounded",
+          sql: "UPDATE media_curation_candidates SET reason = repeat('a', 1001)",
+        },
+      ];
+
+      for (const entry of invalid) {
+        await t.test(entry.name, async () => {
+          await rollback(async (client) => {
+            await assert.rejects(
+              client.query(entry.sql, entry.values),
+              (error: unknown) => {
+                const parsed = databaseError.safeParse(error);
+                assert.ok(
+                  parsed.success,
+                  "Expected a PostgreSQL constraint error",
+                );
+                assert.equal(parsed.data.code, entry.code ?? "23514");
+                return true;
+              },
+            );
+          });
+        });
+      }
+
+      await t.test(
+        "valid validation and preparation lifecycles succeed",
+        async () => {
+          await rollback(async (client) => {
+            await client.query(`
+              UPDATE media_assets
+              SET status = 'validating',
+                  validation_attempts = 1,
+                  validation_claim_token = 'validation-claim',
+                  validation_lease_until = now() + interval '1 minute'
+              WHERE id = 'prepared'
+            `);
+            await client.query(`
+              UPDATE media_assets
+              SET status = 'ready',
+                  validation_claim_token = NULL,
+                  validation_lease_until = NULL,
+                  duration_ms = 100000,
+                  width = 1920,
+                  height = 1080,
+                  fps_num = 30000,
+                  fps_den = 1001,
+                  video_codec = 'h264',
+                  validated_at = now()
+              WHERE id = 'prepared'
+            `);
+            await client.query(`
+              UPDATE media_preparations
+              SET status = 'preparing',
+                  attempts = 1,
+                  claim_token = 'preparation-claim',
+                  output_id = repeat('b', 32),
+                  lease_until = now() + interval '1 minute'
+            `);
+            await client.query(`
+              UPDATE media_preparations
+              SET status = 'ready',
+                  claim_token = NULL,
+                  output_id = NULL,
+                  lease_until = NULL,
+                  prepared_at = now(),
+                  storage_bucket = 'test-bucket',
+                  audio_key = 'audio.wav',
+                  audio_sha256 = repeat('a', 64),
+                  source_sha256 = repeat('b', 64),
+                  audio_size_bytes = 100,
+                  audio_start_ms = -200
+            `);
+          });
+        },
+      );
+
+      await t.test(
+        "valid transcription and curation publication succeed",
+        async () => {
+          await rollback(async (client) => {
+            await client.query(`
+              UPDATE media_transcript_files
+              SET status = 'transcribing',
+                  attempts = 1,
+                  claim_token = 'transcript-claim',
+                  output_id = 'transcript-output',
+                  lease_until = now() + interval '1 minute'
+            `);
+            await client.query(`
+              UPDATE media_transcript_files
+              SET status = 'ready',
+                  claim_token = NULL,
+                  output_id = NULL,
+                  lease_until = NULL,
+                  completed_at = now(),
+                  transcript_key = 'transcript.json',
+                  transcript_sha256 = repeat('c', 64),
+                  transcript_size_bytes = 100,
+                  word_count = 100,
+                  duration_ms = 100000,
+                  model = 'nova-3'
+            `);
+            await client.query(`
+              UPDATE media_curation_jobs
+              SET transcript_bucket = 'test-bucket',
+                  transcript_key = 'transcript.json',
+                  transcript_sha256 = repeat('c', 64),
+                  transcript_size_bytes = 100,
+                  transcript_word_count = 100,
+                  source_duration_ms = 100000
+            `);
+            await client.query(`
+              UPDATE media_curation_jobs
+              SET status = 'running',
+                  attempts = 1,
+                  claim_token = 'curation-claim',
+                  lease_until = now() + interval '1 minute',
+                  started_at = now()
+            `);
+            await client.query(`
+              UPDATE media_curation_jobs
+              SET status = 'ready',
+                  claim_token = NULL,
+                  lease_until = NULL,
+                  completed_at = now()
+            `);
+          });
+        },
+      );
+
+      await t.test(
+        "overlapping candidates are allowed but exact duplicates are not",
+        async () => {
+          await rollback(async (client) => {
+            await client.query(`
+              INSERT INTO media_curation_candidates (
+                id,
+                asset_id,
+                candidate_index,
+                start_word_index,
+                end_word_index_exclusive,
+                start_ms,
+                end_ms,
+                title,
+                hook,
+                reason
+              )
+              VALUES (
+                'overlap', 'curated', 1, 5, 15, 5000, 15000, 'Title', 'Hook', 'Reason'
+              )
+            `);
+          });
+          await rollback(async (client) => {
+            await assert.rejects(
+              client.query(`
+                INSERT INTO media_curation_candidates (
+                  id,
+                  asset_id,
+                  candidate_index,
+                  start_word_index,
+                  end_word_index_exclusive,
+                  start_ms,
+                  end_ms,
+                  title,
+                  hook,
+                  reason
+                )
+                VALUES (
+                  'duplicate', 'curated', 1, 0, 10, 0, 10000, 'Title', 'Hook', 'Reason'
+                )
+              `),
+              (error: unknown) => databaseError.parse(error).code === "23505",
+            );
+          });
+        },
+      );
+    } finally {
+      await pool.end();
+    }
+  },
+);

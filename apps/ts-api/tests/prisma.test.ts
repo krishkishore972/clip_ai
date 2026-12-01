@@ -45,7 +45,8 @@ test("database configuration and lazy shared-client lifecycle", async (t) => {
 
         try {
           assert.strictEqual(getPrismaClient(), client);
-          assert.equal(typeof client.users.findUnique, "function");
+          assert.equal(typeof client.user.findUnique, "function");
+          assert.equal("users" in client, false);
           assert.equal(typeof client.media_assets.findUnique, "function");
         } finally {
           await client.$disconnect();

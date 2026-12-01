@@ -12,6 +12,8 @@ import {
   createAccountDiagnostics,
   type AccountDiagnostic,
 } from "./middleware/account-diagnostics.js";
+import { toNodeHandler } from "better-auth/node";
+import { auth } from "./lib/auth.js";
 
 interface AppOptions {
   clerk?: Pick<ClerkMiddlewareOptions, "jwtKey">;
@@ -22,9 +24,8 @@ interface AppOptions {
 export function createApp(options: AppOptions = {}) {
   const app = express();
 
-  app.disable("x-powered-by");
-  app.use(createAccountDiagnostics(options.accountDiagnostics));
-  app.use(createClerkSessionMiddleware(options.clerk));
+  app.disable("x-powered-by");  
+  app.all("/api/auth/{*any}", toNodeHandler(auth));
   app.use(express.json({ limit: "1mb" }));
 
   app.get("/healthz", (_req, res) => {

@@ -1,3 +1,5 @@
+// Row-level CHECK constraints live in the initial SQL migration, not this DSL.
+// Use Prisma Migrate so those constraints are installed; do not use db push.
 generator client {
   provider        = "prisma-client"
   output          = "../src/generated/prisma"
@@ -8,14 +10,8 @@ datasource db {
   provider = "postgresql"
 }
 
-model goose_db_version {
-  id         Int      @id @default(autoincrement())
-  version_id BigInt
-  is_applied Boolean
-  tstamp     DateTime @default(now()) @db.Timestamp(6)
-}
-
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+
 model media_assets {
   id                     String                  @id
   storage_bucket         String
@@ -35,23 +31,24 @@ model media_assets {
   created_at             DateTime                @default(now()) @db.Timestamptz(6)
   updated_at             DateTime                @default(now()) @db.Timestamptz(6)
   validated_at           DateTime?               @db.Timestamptz(6)
-  user_id                String?
+  user_id                String
   validation_attempts    Int                     @default(0)
   validation_claim_token String?
   validation_lease_until DateTime?               @db.Timestamptz(6)
   probed_metadata        Json?
-  users                  users?                  @relation(fields: [user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  user                   User                    @relation(fields: [user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
   media_curation_jobs    media_curation_jobs?
   media_preparations     media_preparations?
   media_transcript_files media_transcript_files?
   outbox_events          outbox_events[]
 
   @@unique([storage_bucket, storage_key], map: "media_assets_storage_unique")
-  @@index([user_id], where: raw("(user_id IS NOT NULL)"))
-  @@index([validation_lease_until, id], map: "media_assets_validation_expiry_idx", where: raw("((status = 'validating'::text) AND (user_id IS NOT NULL))"))
+  @@index([user_id])
+  @@index([validation_lease_until, id], map: "media_assets_validation_expiry_idx", where: raw("(status = 'validating'::text)"))
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+
 model media_curation_candidates {
   id                       String              @id
   asset_id                 String
@@ -71,6 +68,7 @@ model media_curation_candidates {
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+
 model media_curation_jobs {
   asset_id                  String                      @id
   candidate_count           Int
@@ -103,6 +101,7 @@ model media_curation_jobs {
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+
 model media_preparations {
   asset_id         String       @id
   pipeline_version Int          @default(1)
@@ -127,6 +126,7 @@ model media_preparations {
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+
 model media_transcript_files {
   asset_id              String       @id
   status                String       @default("pending")
@@ -159,6 +159,7 @@ model media_transcript_files {
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+
 model outbox_events {
   id                String       @id
   asset_id          String
@@ -178,14 +179,66 @@ model outbox_events {
   @@index([asset_id, created_at(sort: Desc), id(sort: Desc)], map: "outbox_events_process_asset_idx", where: raw("((task_type = 'media:process'::text) AND (queue_name = 'processing'::text))"))
 }
 
-/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
-model users {
+model User {
   id            String         @id
-  clerk_issuer  String
-  clerk_subject String
-  created_at    DateTime       @default(now()) @db.Timestamptz(6)
-  updated_at    DateTime       @default(now()) @db.Timestamptz(6)
+  name          String
+  email         String
+  emailVerified Boolean        @default(false)
+  image         String?
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  sessions      Session[]
+  accounts      Account[]
   media_assets  media_assets[]
 
-  @@unique([clerk_issuer, clerk_subject])
+  @@unique([email])
+  @@map("user")
+}
+
+model Session {
+  id        String   @id
+  expiresAt DateTime
+  token     String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  ipAddress String?
+  userAgent String?
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([token])
+  @@index([userId])
+  @@map("session")
+}
+
+model Account {
+  id                    String    @id
+  accountId             String
+  providerId            String
+  userId                String
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@index([userId])
+  @@map("account")
+}
+
+model Verification {
+  id         String   @id
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([identifier])
+  @@map("verification")
 }
