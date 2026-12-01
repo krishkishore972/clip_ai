@@ -1,25 +1,40 @@
-function requiredEnv(name: string): string {
-  const value = process.env[name]?.trim();
+import { z } from "zod";
 
-  if (!value) {
-    throw new Error(`${name} is required`);
+const requiredString = z.string().trim().min(1);
+
+const authEnvironmentSchema = z.object({
+  CLERK_PUBLISHABLE_KEY: requiredString,
+  CLERK_SECRET_KEY: requiredString,
+  CLERK_ISSUER: requiredString,
+  CLERK_AUTHORIZED_PARTIES: requiredString
+    .transform((value) =>
+      value
+        .split(",")
+        .map((party) => party.trim())
+        .filter(Boolean),
+    )
+    .pipe(z.array(z.string()).min(1)),
+  CLERK_AUDIENCE: z.string().trim().optional(),
+});
+
+export function parseAuthConfig(environment: NodeJS.ProcessEnv) {
+  const result = authEnvironmentSchema.safeParse(environment);
+
+  if (!result.success) {
+    // Only report field names, never values or full Zod errors containing input.
+    const fields = [
+      ...new Set(result.error.issues.map((issue) => String(issue.path[0]))),
+    ];
+    throw new Error(`Invalid auth configuration: ${fields.join(", ")}`);
   }
 
-  return value;
+  return {
+    issuer: result.data.CLERK_ISSUER,
+    authorizedParties: result.data.CLERK_AUTHORIZED_PARTIES,
+    audience: result.data.CLERK_AUDIENCE || undefined,
+  };
 }
 
-requiredEnv("CLERK_PUBLISHABLE_KEY");
-requiredEnv("CLERK_SECRET_KEY");
+export type AuthConfig = ReturnType<typeof parseAuthConfig>;
 
-export const authConfig = {
-  issuer: requiredEnv("CLERK_ISSUER"),
-  authorizedParties: requiredEnv("CLERK_AUTHORIZED_PARTIES")
-    .split(",")
-    .map((value) => value.trim())
-    .filter(Boolean),
-  audience: process.env.CLERK_AUDIENCE?.trim() || undefined,
-};
-
-if (authConfig.authorizedParties.length === 0) {
-  throw new Error("CLERK_AUTHORIZED_PARTIES must contain an allowed origin");
-}
+export const authConfig = parseAuthConfig(process.env);
