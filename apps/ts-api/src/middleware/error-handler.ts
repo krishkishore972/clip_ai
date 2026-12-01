@@ -12,6 +12,19 @@ export const errorHandler: ErrorRequestHandler = (
   }
 
   if (
+    error &&
+    typeof error === "object" &&
+    "status" in error &&
+    error.status === 413
+  ) {
+    res.status(413).json({
+      code: "REQUEST_TOO_LARGE",
+      message: "Request body exceeds the limit.",
+    });
+    return;
+  }
+
+  if (
     error instanceof SyntaxError &&
     "status" in error &&
     error.status === 400

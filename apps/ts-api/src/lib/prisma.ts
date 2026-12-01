@@ -29,6 +29,8 @@ export function getPrismaClient(): PrismaClient {
   const adapter = new PrismaPg({
     connectionString,
     connectionTimeoutMillis: 5_000,
+    statement_timeout: 15_000,
+    query_timeout: 20_000,
   });
 
   client = new PrismaClient({

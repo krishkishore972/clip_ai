@@ -5,6 +5,14 @@ import { promisify } from "node:util";
 import { test } from "node:test";
 import { Pool, type PoolClient } from "pg";
 import { z } from "zod";
+import { testUploadClaims } from "./helpers/upload-claims.js";
+import { testUploadWorkflow } from "./helpers/upload-workflow.js";
+import { PrismaPg } from "@prisma/adapter-pg";
+import { PrismaClient } from "../src/generated/prisma/client.js";
+import {
+  UploadSessionStore,
+  UploadSessionStoreUnavailable,
+} from "../src/upload/session-store.js";
 
 const run = promisify(execFile);
 const connectionString = process.env.TS_API_MIGRATION_TEST_DATABASE_URL;
@@ -138,6 +146,133 @@ test(
         INSERT INTO "user" (id, name, email, "updatedAt")
         VALUES ('owner', 'Test owner', 'owner@example.test', CURRENT_TIMESTAMP)
       `);
+      await t.test(
+        "session store persists the authenticated owner without overwriting",
+        async (storeTest) => {
+          const prismaClient = new PrismaClient({
+            adapter: new PrismaPg({
+              connectionString,
+              connectionTimeoutMillis: 5000,
+            }),
+            log: [],
+          });
+          try {
+            const store = new UploadSessionStore(prismaClient);
+            const plan = {
+              id: "b".repeat(32),
+              storageBucket: "store-test-bucket",
+              storageKey: "uploads/source.mp4",
+              s3UploadId: "store-s3-upload",
+              filename: "source.mp4",
+              contentType: "video/mp4",
+              sizeBytes: 20_000_000,
+              partSizeBytes: 16_777_216,
+              clipPreferences: {
+                candidateCount: 2,
+                minDurationMs: 5000,
+                maxDurationMs: 20000,
+              },
+              expiresAt: new Date(Date.now() + 86_400_000),
+            };
+            const created = await store.create({ userId: "owner" }, plan);
+            assert.equal(created.user_id, "owner");
+            assert.equal(created.status, "uploading");
+            assert.equal(created.size_bytes, 20_000_000n);
+            assert.equal(created.claim_token, null);
+            assert.equal(created.lease_until, null);
+            assert.equal(created.completed_at, null);
+            assert.deepEqual(
+              await prismaClient.upload_sessions.findUnique({
+                where: { id: plan.id },
+              }),
+              created,
+            );
+
+            assert.deepEqual(
+              await store.findOwned({ userId: "owner" }, plan.id),
+              created,
+            );
+            assert.equal(
+              await store.findOwned({ userId: "owner" }, "e".repeat(32)),
+              null,
+            );
+
+            // A different existing user cannot take over the same ID or object.
+            await prismaClient.user.create({
+              data: {
+                id: "other-owner",
+                name: "Other",
+                email: "other@example.test",
+              },
+            });
+            assert.equal(
+              await store.findOwned({ userId: "other-owner" }, plan.id),
+              null,
+            );
+            await assert.rejects(
+              store.create({ userId: "other-owner" }, plan),
+              UploadSessionStoreUnavailable,
+            );
+            await assert.rejects(
+              store.create(
+                { userId: "other-owner" },
+                { ...plan, id: "c".repeat(32) },
+              ),
+              UploadSessionStoreUnavailable,
+            );
+            await assert.rejects(
+              store.create(
+                { userId: "missing-owner" },
+                {
+                  ...plan,
+                  id: "d".repeat(32),
+                  storageKey: "missing/source.mp4",
+                },
+              ),
+              UploadSessionStoreUnavailable,
+            );
+            assert.deepEqual(
+              await prismaClient.upload_sessions.findUnique({
+                where: { id: plan.id },
+              }),
+              created,
+            );
+            const expired = await prismaClient.upload_sessions.update({
+              where: { id: plan.id },
+              data: {
+                created_at: new Date("2020-01-01T00:00:00Z"),
+                expires_at: new Date("2020-01-02T00:00:00Z"),
+              },
+            });
+            assert.deepEqual(
+              await store.findOwned({ userId: "owner" }, plan.id),
+              expired,
+            );
+            const completed = await prismaClient.upload_sessions.update({
+              where: { id: plan.id },
+              data: { status: "completed", completed_at: new Date() },
+            });
+            assert.deepEqual(
+              await store.findOwned({ userId: "owner" }, plan.id),
+              completed,
+            );
+            // Keep the shared CHECK-constraint fixture in its original state.
+            await prismaClient.upload_sessions.update({
+              where: { id: plan.id },
+              data: {
+                status: "uploading",
+                completed_at: null,
+                created_at: created.created_at,
+                expires_at: created.expires_at,
+              },
+            });
+            await testUploadClaims(storeTest, prismaClient);
+            await testUploadWorkflow(storeTest, prismaClient);
+          } finally {
+            await prismaClient.$disconnect();
+          }
+        },
+      );
       await pool.query(`
         INSERT INTO upload_sessions (
           id,

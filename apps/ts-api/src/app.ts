@@ -7,9 +7,19 @@ import {
 } from "./middleware/better-auth-session.js";
 import { errorHandler } from "./middleware/error-handler.js";
 import { auth } from "./lib/auth.js";
+import {
+  createUploadRouter,
+  mediaStatusHandler,
+  uploadErrorHandler,
+  type UploadRoutesService,
+} from "./handlers/uploads.js";
+import type { MediaStatusReader } from "./upload/media-status.js";
 
 interface AppOptions {
   readSession?: SessionReader;
+  uploads?: UploadRoutesService;
+  mediaStatus?: Pick<MediaStatusReader, "read">;
+  apiBaseUrl?: string;
 }
 
 export function createApp(options: AppOptions = {}) {
@@ -18,6 +28,14 @@ export function createApp(options: AppOptions = {}) {
   app.disable("x-powered-by");
   // Better Auth must receive the raw request body before the JSON parser.
   app.all("/api/auth/{*any}", toNodeHandler(auth));
+  app.use(
+    "/uploads",
+    createUploadRouter(
+      createRequireSession(options.readSession),
+      options.uploads,
+      options.apiBaseUrl,
+    ),
+  );
   app.use(express.json({ limit: "1mb" }));
 
   app.get("/healthz", (_req, res) => {
@@ -25,6 +43,11 @@ export function createApp(options: AppOptions = {}) {
   });
 
   app.get("/me", createRequireSession(options.readSession), me);
+  app.get(
+    "/media/:assetId/status",
+    createRequireSession(options.readSession),
+    mediaStatusHandler(options.mediaStatus),
+  );
 
   const notFound: RequestHandler = (_req, res) => {
     res.status(404).json({
@@ -34,7 +57,7 @@ export function createApp(options: AppOptions = {}) {
   };
 
   app.use(notFound);
-  app.use(errorHandler);
+  app.use(uploadErrorHandler, errorHandler);
 
   return app;
 }
