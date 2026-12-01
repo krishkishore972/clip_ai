@@ -1,0 +1,28 @@
+# Dependencies
+node_modules/
+.agents
+.claude
+.windsurf
+
+# Build output and caches
+dist/
+*.tsbuildinfo
+.turbo/
+
+# Local environment files
+.env
+.env.*
+!.env.example
+
+# Logs
+*.log
+
+# Test coverage
+coverage/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+/generated/prisma
+/src/generated/prisma/

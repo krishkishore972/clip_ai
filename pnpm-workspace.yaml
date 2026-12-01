@@ -2,9 +2,11 @@ packages:
   - "apps/*"
   - "packages/*"
 allowBuilds:
+  '@prisma/engines': true
   '@tailwindcss/oxide': false
   browser-tabs-lock: false
   core-js: false
+  prisma: true
 minimumReleaseAgeExclude:
   - '@expo/cli@58.1.20'
   - '@expo/config-plugins@58.0.13'
