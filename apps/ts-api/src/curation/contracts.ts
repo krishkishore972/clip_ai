@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+export const CURATION_TRANSCRIPT_MAX_WORDS = 200_000;
+
 export class CurationFailure extends Error {
   constructor(
     readonly code: string,
@@ -31,7 +33,7 @@ const transcriptSchema = z.object({
         endMs: z.number().int().positive(),
       }),
     )
-    .max(12_000),
+    .max(CURATION_TRANSCRIPT_MAX_WORDS),
 });
 export const requestSchema = z.strictObject({
   transcriptHash: z.string().regex(/^sha256:[a-f0-9]{64}$/),
@@ -48,7 +50,7 @@ export const requestSchema = z.strictObject({
         endMs: z.number().int().positive(),
       }),
     )
-    .max(12_000),
+    .max(CURATION_TRANSCRIPT_MAX_WORDS),
   constraints: constraintsSchema,
 });
 export type CurationRequest = z.infer<typeof requestSchema>;

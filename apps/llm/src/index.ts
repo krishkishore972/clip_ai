@@ -2,6 +2,7 @@ import { fileURLToPath } from "node:url";
 import { serverEnvSchema } from "./config/server.js";
 import { createApp, serviceTokenSchema } from "./http/app.js";
 import { createCurator } from "./tasks/curate.js";
+import { createRanker } from "./tasks/rank-curation.js";
 
 async function main(): Promise<void> {
   const env = serverEnvSchema.parse(process.env);
@@ -14,7 +15,10 @@ async function main(): Promise<void> {
         env.CURATION_PROMPT_PATH ??
         fileURLToPath(new URL("../src/prompts/curate/v2.md", import.meta.url)),
     });
-    service = { token, curate };
+    const rank = await createRanker(
+      fileURLToPath(new URL("../src/prompts/rank/v1.md", import.meta.url)),
+    );
+    service = { token, curate, rank };
   }
   const app = createApp(service);
   const server = app.listen(env.PORT, env.HOST, () => {

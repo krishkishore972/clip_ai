@@ -10,7 +10,9 @@
     "check-types": "tsc -p tsconfig.test.json --noEmit",
     "test": "tsx --test tests/*.test.ts",
     "gen:api": "node scripts/generate-api-types.mjs",
-    "gen:api:check": "node scripts/generate-api-types.mjs --check"
+    "gen:api:check": "node scripts/generate-api-types.mjs --check",
+    "gen:ranking": "tsx scripts/generate-ranking-openapi.mjs",
+    "gen:ranking:check": "tsx scripts/generate-ranking-openapi.mjs --check"
   },
   "engines": {
     "node": ">=24"

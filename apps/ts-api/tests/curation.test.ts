@@ -325,6 +325,7 @@ for (const mode of [
   "invalid",
   "commit",
   "skip",
+  "cancel",
 ] as const) {
   test(`curation processor ${mode} verifies input and cleans up without retranscribing`, async () => {
     const raw = transcript();
@@ -344,6 +345,7 @@ for (const mode of [
     );
     let cleaned = 0;
     let calls = 0;
+    const shutdown = new AbortController();
     const outcomes: unknown[] = [];
     const deps: CurationDependencies = {
       store: {
@@ -363,8 +365,12 @@ for (const mode of [
           },
         }),
       },
-      curate: async () => {
+      curate: async (_request, signal) => {
         calls++;
+        if (mode === "cancel") {
+          shutdown.abort();
+          signal.throwIfAborted();
+        }
         if (mode === "service")
           throw new CurationFailure("CURATION_SERVICE_UNAVAILABLE", true);
         return {
@@ -374,7 +380,10 @@ for (const mode of [
       report: () => {},
     };
     try {
-      const run = new CurationProcessor(deps).process({ assetId });
+      const run = new CurationProcessor(deps).process(
+        { assetId },
+        shutdown.signal,
+      );
       if (mode === "commit") await assert.rejects(run);
       else await run;
       assert.equal(cleaned, mode === "skip" ? 0 : 1);
@@ -384,6 +393,13 @@ for (const mode of [
       );
       if (mode === "skip") assert.deepEqual(outcomes, []);
       else {
+        if (mode === "cancel") {
+          assert.deepEqual(outcomes[0], {
+            kind: "failed",
+            code: "CURATION_IO_UNAVAILABLE",
+            retryable: true,
+          });
+        }
         assert.equal(
           (outcomes[0] as { kind: string }).kind,
           ["success", "silent", "commit"].includes(mode) ? "ready" : "failed",

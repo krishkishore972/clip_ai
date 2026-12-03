@@ -7,7 +7,11 @@ import { mediaWorkerOptions, type MediaJobData } from "./lib/bullmq.js";
 import { getPrismaClient } from "./lib/prisma.js";
 import { createS3Client } from "./lib/s3.js";
 import { S3SourceDownloader } from "./media/download.js";
-import { createCurationClient, loadCurationConfig } from "./curation/client.js";
+import {
+  createCurationClient,
+  createRankingClient,
+  loadCurationConfig,
+} from "./curation/client.js";
 import { CurationProcessor } from "./curation/processor.js";
 import { CURATION_JOB, CURATION_QUEUE } from "./curation/queue.js";
 import { CurationStore } from "./curation/store.js";
@@ -22,8 +26,10 @@ async function main() {
   const config = loadWorkerConfig(process.env);
   const upload = loadUploadConfig(process.env);
   const redis = loadRedisConfig(process.env);
-  const curate = createCurationClient(loadCurationConfig(process.env));
+  const serviceConfig = loadCurationConfig(process.env);
+  const curate = createCurationClient(serviceConfig);
   const database = getPrismaClient();
+  const shutdown = new AbortController();
   const s3 = createS3Client(upload);
   const processor = new CurationProcessor({
     store: new CurationStore(database),
@@ -33,13 +39,14 @@ async function main() {
       timeoutMs: 60_000,
     }),
     curate,
+    rank: createRankingClient(serviceConfig),
     report,
   });
   const worker = new Worker<MediaJobData>(
     CURATION_QUEUE,
     async (job) => {
       if (job.name !== CURATION_JOB) throw new Error("Invalid curation job");
-      await processor.process(job.data);
+      await processor.process(job.data, shutdown.signal);
     },
     mediaWorkerOptions(redis),
   );
@@ -51,6 +58,7 @@ async function main() {
     const stop = () => {
       if (stopping) return;
       stopping = true;
+      shutdown.abort();
       void worker
         .close()
         .catch(() => report("CURATION_SHUTDOWN_FAILED"))

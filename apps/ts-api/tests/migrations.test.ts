@@ -112,6 +112,7 @@ test(
           assert.deepEqual(history.rows, [
             { migration_name: "20261201000000_init" },
             { migration_name: "20261201010000_upload_sessions" },
+            { migration_name: "20261203000000_expand_curation_word_bounds" },
           ]);
 
           const legacy = await pool.query<{ name: string }>(`
@@ -561,6 +562,73 @@ test(
         VALUES ('candidate', 'curated', 0, 0, 10, 0, 10000, 'Title', 'Hook', 'Reason')
       `);
 
+      const bindCurationSnapshot = `
+        UPDATE media_curation_jobs
+        SET transcript_bucket = 'test-bucket',
+            transcript_key = 'transcript.json',
+            transcript_sha256 = repeat('a', 64),
+            transcript_size_bytes = 100,
+            transcript_word_count = $1,
+            source_duration_ms = 100000
+        WHERE asset_id = 'curated'
+      `;
+      for (const wordCount of [0, 12001, 200000]) {
+        await t.test(
+          `curation snapshot accepts ${wordCount} full-transcript words`,
+          async () => {
+            await rollback(async (client) => {
+              const result = await client.query(bindCurationSnapshot, [
+                wordCount,
+              ]);
+              assert.equal(result.rowCount, 1);
+            });
+          },
+        );
+      }
+      for (const wordCount of [-1, 200001]) {
+        await t.test(
+          `curation snapshot rejects ${wordCount} words`,
+          async () => {
+            await rollback(async (client) => {
+              await assert.rejects(
+                client.query(bindCurationSnapshot, [wordCount]),
+                (error: unknown) => {
+                  const parsed = databaseError.parse(error);
+                  assert.equal(parsed.code, "23514");
+                  assert.equal(
+                    parsed.constraint,
+                    "media_curation_jobs_snapshot",
+                  );
+                  return true;
+                },
+              );
+            });
+          },
+        );
+      }
+      for (const [start, end] of [
+        [12000, 12001],
+        [199999, 200000],
+      ]) {
+        await t.test(
+          `candidate accepts global word range [${start}, ${end})`,
+          async () => {
+            await rollback(async (client) => {
+              const result = await client.query(
+                `
+              UPDATE media_curation_candidates
+              SET start_word_index = $1,
+                  end_word_index_exclusive = $2
+              WHERE id = 'candidate'
+            `,
+                [start, end],
+              );
+              assert.equal(result.rowCount, 1);
+            });
+          },
+        );
+      }
+
       const invalid: Rejection[] = [
         {
           name: "asset requires owner",
@@ -821,7 +889,7 @@ test(
         },
         {
           name: "word range bounded",
-          sql: "UPDATE media_curation_candidates SET end_word_index_exclusive = 12001",
+          sql: "UPDATE media_curation_candidates SET end_word_index_exclusive = 200001",
         },
         {
           name: "candidate start nonnegative",

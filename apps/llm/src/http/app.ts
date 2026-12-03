@@ -12,6 +12,13 @@ import type {
 } from "../generated/curation.js";
 import { createCurationSchemas } from "../schemas/curation.js";
 import { CurationError } from "../tasks/curate.js";
+import {
+  rankingRequestSchema,
+  rankingResponseSchema,
+  validRanking,
+  type RankingRequest,
+  type RankingResponse,
+} from "../schemas/ranking.js";
 
 export const serviceTokenSchema = z.string().regex(/^[A-Za-z0-9_-]{32,256}$/);
 
@@ -38,6 +45,10 @@ function failure(res: Response, status: number, code: string): void {
 export function createApp(service?: {
   token: string;
   curate: Curate;
+  rank?: (
+    input: RankingRequest,
+    signal: AbortSignal,
+  ) => Promise<RankingResponse>;
 }): Express {
   const tokenDigest = service
     ? digest(serviceTokenSchema.parse(service.token))
@@ -57,7 +68,7 @@ export function createApp(service?: {
   });
 
   app.post(
-    "/internal/curate",
+    ["/internal/curate", "/internal/curate/rank"],
     (req, res, next) => {
       if (!service || !tokenDigest) {
         failure(res, 503, "SERVICE_UNAVAILABLE");
@@ -70,6 +81,10 @@ export function createApp(service?: {
         failure(res, 401, "UNAUTHENTICATED");
         return;
       }
+      if (req.path === "/internal/curate/rank" && !service.rank) {
+        failure(res, 503, "SERVICE_UNAVAILABLE");
+        return;
+      }
       if (!req.is("application/json")) {
         failure(res, 415, "UNSUPPORTED_MEDIA_TYPE");
         return;
@@ -80,7 +95,10 @@ export function createApp(service?: {
     // rejected rather than inflating an untrusted request.
     express.json({ limit: "1mb", inflate: false }),
     async (req, res) => {
-      const parsed = schemas.requestSchema.safeParse(req.body as unknown);
+      const ranking = req.path === "/internal/curate/rank";
+      const parsed = ranking
+        ? rankingRequestSchema.safeParse(req.body as unknown)
+        : schemas.requestSchema.safeParse(req.body as unknown);
       if (!parsed.success) {
         failure(res, 400, "INVALID_INPUT");
         return;
@@ -103,14 +121,34 @@ export function createApp(service?: {
       req.once("aborted", disconnect);
       res.once("close", disconnect);
       try {
-        const result = await service.curate(parsed.data, controller.signal);
+        const result = ranking
+          ? await service.rank!(
+              rankingRequestSchema.parse(parsed.data),
+              controller.signal,
+            )
+          : await service.curate(
+              schemas.requestSchema.parse(parsed.data),
+              controller.signal,
+            );
         if (!controller.signal.aborted && !res.destroyed) {
           // The adapter additionally enforces request-specific ranges/budgets.
-          const output = schemas.responseSchema.safeParse(result);
-          if (!output.success) {
-            failure(res, 502, "INVALID_RESPONSE");
+          if (ranking) {
+            const output = rankingResponseSchema.safeParse(result);
+            if (
+              !output.success ||
+              !validRanking(
+                output.data,
+                rankingRequestSchema.parse(parsed.data),
+              )
+            ) {
+              failure(res, 502, "INVALID_RESPONSE");
+            } else {
+              res.status(200).json(output.data);
+            }
           } else {
-            res.status(200).json(output.data);
+            const output = schemas.responseSchema.safeParse(result);
+            if (!output.success) failure(res, 502, "INVALID_RESPONSE");
+            else res.status(200).json(output.data);
           }
         }
       } catch (error: unknown) {

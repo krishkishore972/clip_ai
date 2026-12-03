@@ -2,7 +2,11 @@ import { randomBytes } from "node:crypto";
 import type { Prisma, PrismaClient } from "../generated/prisma/client.js";
 import { z } from "zod";
 import { mediaJobSchema } from "../lib/bullmq.js";
-import { constraintsSchema, type Candidate } from "./contracts.js";
+import {
+  constraintsSchema,
+  CURATION_TRANSCRIPT_MAX_WORDS,
+  type Candidate,
+} from "./contracts.js";
 
 const snapshotSchema = z.object({
   assetId: z.string().regex(/^[a-f0-9]{32}$/),
@@ -10,7 +14,7 @@ const snapshotSchema = z.object({
   key: z.string().min(1).max(1024),
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
   sizeBytes: z.number().int().positive().max(16_777_216),
-  wordCount: z.number().int().min(0).max(12_000),
+  wordCount: z.number().int().min(0).max(CURATION_TRANSCRIPT_MAX_WORDS),
   sourceDurationMs: z.number().int().positive().max(7_200_000),
   constraints: constraintsSchema,
 });
@@ -109,12 +113,12 @@ export class CurationStore {
             attempts = attempts + 1,
             failure_code = NULL,
             claim_token = ${token},
-            lease_until = clock_timestamp() + INTERVAL '4 minutes',
+            lease_until = clock_timestamp() + INTERVAL '121 minutes',
             started_at = COALESCE(started_at, clock_timestamp()),
             updated_at = clock_timestamp()
         WHERE asset_id = ${assetId}
       `;
-        await this.event(tx, assetId, `lease:${token}`, 240);
+        await this.event(tx, assetId, `lease:${token}`, 121 * 60);
         return { ...snapshot, token, attempt: row.attempts + 1 };
       },
       { maxWait: 5000, timeout: 10_000 },

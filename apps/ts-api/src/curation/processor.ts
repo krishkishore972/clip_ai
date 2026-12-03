@@ -4,10 +4,17 @@ import { hashLocalFile } from "../media/audio-upload.js";
 import { mediaJobSchema } from "../lib/bullmq.js";
 import {
   buildCurationRequest,
-  validateCandidates,
   CurationFailure,
   type CurationRequest,
+  type Candidate,
 } from "./contracts.js";
+import {
+  curationCallBudget,
+  planCurationChunks,
+  mapChunkCandidates,
+  deduplicateCandidates,
+} from "./chunks.js";
+import { rankCandidates, type Rank } from "./ranking.js";
 import type { CurationClaim, CurationOutcome } from "./store.js";
 
 export interface CurationDependencies {
@@ -19,17 +26,20 @@ export interface CurationDependencies {
     download(source: DownloadSource, signal: AbortSignal): Promise<LocalSource>;
   };
   curate(request: CurationRequest, signal: AbortSignal): Promise<unknown>;
+  rank?: Rank;
   report(event: string, assetId: string, code?: string): void;
 }
 
 export class CurationProcessor {
   constructor(private readonly deps: CurationDependencies) {}
 
-  async process(payload: unknown): Promise<void> {
+  async process(payload: unknown, shutdown?: AbortSignal): Promise<void> {
+    shutdown?.throwIfAborted();
     const { assetId } = mediaJobSchema.parse(payload);
     const claim = await this.deps.store.claim(assetId);
     if (!claim) return;
-    const signal = AbortSignal.timeout(3 * 60_000);
+    const deadline = AbortSignal.timeout(2 * 60 * 60_000);
+    const signal = shutdown ? AbortSignal.any([deadline, shutdown]) : deadline;
     let local: LocalSource | undefined;
     let outcome: CurationOutcome;
     try {
@@ -54,13 +64,30 @@ export class CurationProcessor {
         throw new CurationFailure("CURATION_TRANSCRIPT_INVALID");
       }
       const request = buildCurationRequest(raw, claim, claim.constraints);
-      const candidates =
-        request.words.length === 0
-          ? []
-          : validateCandidates(
-              await this.deps.curate(request, signal),
-              request,
-            );
+      const chunks = planCurationChunks(request);
+      const beforeCall = curationCallBudget();
+      const proposals: Candidate[] = [];
+      for (const chunk of chunks) {
+        beforeCall(signal);
+        proposals.push(
+          ...mapChunkCandidates(
+            await this.deps.curate(chunk.request, signal),
+            chunk,
+            request,
+          ),
+        );
+      }
+      const candidates = await rankCandidates(
+        deduplicateCandidates(proposals),
+        request,
+        async (input, rankSignal) => {
+          if (!this.deps.rank)
+            throw new CurationFailure("CURATION_RANK_UNAVAILABLE");
+          beforeCall(rankSignal);
+          return this.deps.rank(input, rankSignal);
+        },
+        signal,
+      );
       outcome = { kind: "ready", candidates };
     } catch (error) {
       outcome = {

@@ -4,6 +4,7 @@ import type {
   TranscriptArtifact,
   TranscriptClaim,
 } from "../transcription/store.js";
+import { CURATION_TRANSCRIPT_MAX_WORDS } from "./contracts.js";
 
 // Called only inside the fenced transcript-ready transaction. Missing preferences
 // are not invented for historical assets; normal upload completion creates them.
@@ -47,7 +48,7 @@ export async function enqueueCuration(
       job.source_duration_ms !== BigInt(claim.sourceDurationMs))
   )
     throw new Error("Curation transcript binding conflict");
-  if (artifact.wordCount > 12_000) {
+  if (artifact.wordCount > CURATION_TRANSCRIPT_MAX_WORDS) {
     await tx.$executeRaw`
       UPDATE media_curation_jobs
       SET status = 'failed',

@@ -1,0 +1,11 @@
+{
+  "task": "rank-curation",
+  "version": "v1",
+  "promptFile": "v1.md",
+  "messageRole": "system",
+  "provider": "groq",
+  "model": "openai/gpt-oss-120b",
+  "schemaFile": "../../schemas/ranking.ts",
+  "requestSchema": "rankingRequestSchema",
+  "responseSchema": "rankingResponseSchema"
+}

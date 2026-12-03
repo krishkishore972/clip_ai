@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { CurationFailure, type CurationRequest } from "./contracts.js";
+import type { RankRequest } from "./ranking.js";
 
 const configSchema = z.object({
   CURATION_SERVICE_URL: z
@@ -58,17 +59,32 @@ export function createCurationClient(
   config: CurationConfig,
   fetcher: typeof fetch = fetch,
 ) {
+  return createServiceRequest<CurationRequest>(config, fetcher, false);
+}
+
+export function createRankingClient(
+  config: CurationConfig,
+  fetcher: typeof fetch = fetch,
+) {
+  return createServiceRequest<RankRequest>(config, fetcher, true);
+}
+
+function createServiceRequest<T>(
+  config: CurationConfig,
+  fetcher: typeof fetch,
+  ranking: boolean,
+) {
   const validated = loadCurationConfig(config);
-  return async (
-    request: CurationRequest,
-    signal: AbortSignal,
-  ): Promise<unknown> => {
+  return async (request: T, signal: AbortSignal): Promise<unknown> => {
     if (signal.aborted) throw new CurationFailure("CURATION_CANCELED", true);
     const body = JSON.stringify(request);
     if (Buffer.byteLength(body) > 1024 * 1024)
       throw new CurationFailure("CURATION_INPUT_TOO_LARGE");
     try {
-      const response = await fetcher(validated.CURATION_SERVICE_URL, {
+      const endpoint = ranking
+        ? `${validated.CURATION_SERVICE_URL}/rank`
+        : validated.CURATION_SERVICE_URL;
+      const response = await fetcher(endpoint, {
         method: "POST",
         headers: {
           Authorization: `Bearer ${validated.CURATION_SERVICE_TOKEN}`,
@@ -82,7 +98,30 @@ export function createCurationClient(
         credentials: "omit",
       });
       if (response.status !== 200) {
-        await response.body?.cancel().catch(() => {});
+        // Interpret only allowlisted machine codes, never raw error text.
+        let code: string | undefined;
+        try {
+          const bytes = await readBoundedResponse(response, 64 * 1024);
+          const error = z
+            .object({
+              code: z.enum([
+                "INVALID_RESPONSE",
+                "INVALID_INPUT",
+                "PROMPT_TOO_LARGE",
+                "CONFIGURATION",
+              ]),
+            })
+            .safeParse(JSON.parse(bytes.toString("utf8")) as unknown);
+          if (error.success) code = error.data.code;
+        } catch {
+          /* Discard malformed/private service errors. */
+        }
+        if (code === "INVALID_RESPONSE")
+          throw new CurationFailure("CURATION_RESPONSE_INVALID");
+        if (code === "INVALID_INPUT" || code === "PROMPT_TOO_LARGE")
+          throw new CurationFailure("CURATION_SERVICE_REJECTED");
+        if (code === "CONFIGURATION")
+          throw new CurationFailure("CURATION_CONFIG_INVALID");
         if (response.status === 401 || response.status === 403)
           throw new CurationFailure("CURATION_SERVICE_AUTH");
         if (

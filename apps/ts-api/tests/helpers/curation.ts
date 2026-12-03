@@ -316,15 +316,16 @@ export async function testCuration(t: TestContext, db: PrismaClient) {
   );
 
   await t.test(
-    "oversized transcripts stay ready but explicitly fail curation without partial snapshot",
+    "long transcripts snapshot and claim global word counts beyond the old limit",
     async () => {
       await fixture(async (id, store) => {
         const row = await db.media_curation_jobs.findUniqueOrThrow({
           where: { asset_id: id },
         });
-        assert.equal(row.status, "failed");
-        assert.equal(row.failure_code, "CURATION_INPUT_TOO_LARGE");
-        assert.equal(row.transcript_sha256, null);
+        assert.equal(row.status, "pending");
+        assert.equal(row.failure_code, null);
+        assert.equal(row.transcript_sha256, "b".repeat(64));
+        assert.equal(row.transcript_word_count, 12001);
         assert.equal(
           (
             await db.media_transcript_files.findUniqueOrThrow({
@@ -333,7 +334,7 @@ export async function testCuration(t: TestContext, db: PrismaClient) {
           ).status,
           "ready",
         );
-        assert.equal(await store.claim(id), null);
+        assert.equal((await store.claim(id))?.wordCount, 12001);
       }, 12001);
     },
   );
@@ -358,6 +359,37 @@ export async function testCuration(t: TestContext, db: PrismaClient) {
           0,
         );
       }, 0);
+    },
+  );
+
+  await t.test(
+    "chunk-global candidates above 12000 persist under the longer claim lease",
+    async () => {
+      await fixture(async (id, store) => {
+        const claim = (await store.claim(id))!;
+        const row = await db.media_curation_jobs.findUniqueOrThrow({
+          where: { asset_id: id },
+        });
+        assert.ok(
+          row.lease_until &&
+            row.lease_until.getTime() > Date.now() + 120 * 60_000,
+        );
+        await store.finish(claim, {
+          kind: "ready",
+          candidates: [
+            {
+              ...candidate,
+              startWordIndex: 12000,
+              endWordIndexExclusive: 12001,
+            },
+          ],
+        });
+        const result = await db.media_curation_candidates.findFirstOrThrow({
+          where: { asset_id: id },
+        });
+        assert.equal(result.start_word_index, 12000);
+        assert.equal(result.end_word_index_exclusive, 12001);
+      }, 12001);
     },
   );
 
