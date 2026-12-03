@@ -53,6 +53,7 @@ test("all upload routes require authentication before invoking a service", async
       ["POST", `/uploads/${id}/complete`],
       ["DELETE", `/uploads/${id}`],
       ["GET", `/media/${id}/status`],
+      ["GET", `/media/${id}/preparation`],
     ])
       assert.equal((await fetch(`${url}${path}`, { method })).status, 401);
   });

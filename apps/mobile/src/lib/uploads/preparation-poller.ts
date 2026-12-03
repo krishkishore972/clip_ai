@@ -1,4 +1,4 @@
-import type { MediaPreparationStatus } from "../api/generated-legacy";
+import type { MediaPreparationStatus } from "../api/generated";
 import { AuthenticationRequired } from "../api/uploads";
 import { PreparationReadError } from "../api/preparation";
 
@@ -16,11 +16,11 @@ export const terminalPreparationStatus = (
   status !== null &&
   ["not_prepared", "ready", "failed"].includes(status.status);
 
-// No upload capabilities: this controller can only read the selected asset.
+// Read-only: there is no prepare/retry action, so status checks never create
+// preparation work or touch upload capabilities.
 // An aborted request retains the in-flight lock until it actually settles.
 export function createPreparationPoller(
   read: (signal: AbortSignal) => Promise<MediaPreparationStatus>,
-  ensure: (signal: AbortSignal) => Promise<MediaPreparationStatus>,
   clock = {
     set: (callback: () => void) => setTimeout(callback, 60_000),
     clear: (timer: ReturnType<typeof setTimeout>) => clearTimeout(timer),
@@ -48,7 +48,7 @@ export function createPreparationPoller(
     if (timer !== undefined) clock.clear(timer);
     timer = undefined;
   }
-  async function check(prepare = false) {
+  async function check() {
     if (!enabled || snapshot.authenticationRequired) return;
     if (inflight) return;
     clearTimer();
@@ -57,7 +57,7 @@ export function createPreparationPoller(
     inflight = request;
     update({ checking: true });
     try {
-      const status = await (prepare ? ensure : read)(request.signal);
+      const status = await read(request.signal);
       if (version !== generation || request.signal.aborted) return;
       update({ status, stale: false, error: null });
     } catch (error) {
@@ -99,12 +99,6 @@ export function createPreparationPoller(
     },
     setRead(next: (signal: AbortSignal) => Promise<MediaPreparationStatus>) {
       read = next;
-    },
-    setEnsure(next: (signal: AbortSignal) => Promise<MediaPreparationStatus>) {
-      ensure = next;
-    },
-    prepare: () => {
-      if (snapshot.status?.status === "not_prepared") void check(true);
     },
     setEnabled(value: boolean) {
       if (enabled === value) return;

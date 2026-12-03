@@ -90,30 +90,9 @@ await generate(
     'export type CompleteUploadPart = CompleteUploadRequest["parts"][number];\n' +
     'export type SignedUploadPart = SignedUploadParts["parts"][number];\n' +
     "export type MediaAssetStatus = MediaStatus;\n" +
-    'export type MediaValidationState = MediaStatus["status"];\n',
+    'export type MediaValidationState = MediaStatus["status"];\n' +
+    'export type MediaPreparationState = MediaPreparationStatus["status"];\n',
 );
 
-// Preparation is not ported. Preserve only its schema closure in an explicitly
-// legacy file; never fall back to the Go contract for uploads, status or /me.
-const legacy = JSON.parse(
-  readFileSync(
-    new URL("../../api/openapi/openapi.yaml", import.meta.url),
-    "utf8",
-  ),
-);
-const legacyNames = [
-  "Token",
-  "MediaPreparationState",
-  "MediaPreparationStatus",
-];
-await generate(
-  "generated-legacy.ts",
-  "apps/api/openapi/openapi.yaml (legacy preparation only)",
-  Object.fromEntries(
-    legacyNames.map((name) => {
-      if (!legacy.components.schemas[name])
-        throw new Error(`Missing legacy schema ${name}`);
-      return [name, legacy.components.schemas[name]];
-    }),
-  ),
-);
+// Preparation types now come from the TS contract; nothing falls back to the
+// historical Go service.

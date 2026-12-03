@@ -38,7 +38,7 @@ export class MediaStatusReader {
       assetId: row.id,
       status: row.status,
       attempts: row.validation_attempts,
-      maxAttempts: 4,
+      maxAttempts: 2,
       failureCode: row.failure_code,
       updatedAt: row.updated_at.toISOString(),
       validatedAt: row.validated_at?.toISOString() ?? null,

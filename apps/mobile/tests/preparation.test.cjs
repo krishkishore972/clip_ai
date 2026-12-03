@@ -66,27 +66,25 @@ test("preparation parser rejects mismatched identity, state, counters, dates and
     ),
   );
 });
-test("preparation sends the session cookie, explicit ensure has no body, never fetches signed S3", async () => {
+test("preparation GETs the session-cookie route and never fetches signed S3", async () => {
   const requests = [];
   let tokens = 0;
   const api = createPreparationApi(
     "https://api.invalid",
     async (url, init) => {
       requests.push({ url, init });
-      return Response.json(status(), {
-        status: init.method === "POST" ? 202 : 200,
-      });
+      return Response.json(status(), { status: 200 });
     },
     async () => `token-${++tokens}`,
   );
   await api.status("asset-1", new AbortController().signal);
-  await api.ensure("asset-1", new AbortController().signal);
-  assert.equal(tokens, 2);
-  requests.forEach(({ url, init }, i) => {
+  assert.equal(tokens, 1);
+  requests.forEach(({ url, init }) => {
     assert.equal(url, "https://api.invalid/media/asset-1/preparation");
+    assert.equal(init.method, "GET");
     assert.deepEqual(init.headers, {
       Accept: "application/json",
-      Cookie: `token-${i + 1}`,
+      Cookie: "token-1",
     });
     assert.equal(init.body, undefined);
     assert.equal(init.credentials, "omit");
@@ -96,7 +94,6 @@ test("preparation sends the session cookie, explicit ensure has no body, never f
 for (const [code, pattern] of [
   [401, /session expired/],
   [404, /unavailable/],
-  [409, /not ready/],
   [503, /temporarily/],
   [500, /valid preparation/],
 ])
@@ -152,9 +149,9 @@ test("preparation never sends request after auth/cancellation failure", async ()
   await assert.rejects(api.status("asset-1", abort.signal));
   assert.equal(calls, 0);
 });
-function fixture(read, ensure = async () => status()) {
+function fixture(read) {
   let queued;
-  const poller = createPreparationPoller(read, ensure, {
+  const poller = createPreparationPoller(read, {
     set(cb) {
       assert.equal(queued, undefined);
       queued = cb;
@@ -178,13 +175,10 @@ function fixture(read, ensure = async () => status()) {
 test("preparation waits 60 seconds between automatic checks; manual refresh stays immediate", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   let calls = 0;
-  const poller = createPreparationPoller(
-    async () => {
-      calls++;
-      return status();
-    },
-    async () => status(),
-  );
+  const poller = createPreparationPoller(async () => {
+    calls++;
+    return status();
+  });
   try {
     poller.setEnabled(true);
     await settle();
@@ -241,47 +235,35 @@ test("archival failure before first claim parses with zero attempts and stops po
   };
   assert.deepEqual(parsePreparationStatus(failed, "asset-1"), failed);
   let reads = 0;
-  let writes = 0;
-  const f = fixture(
-    async () => {
-      reads++;
-      return parsePreparationStatus(failed, "asset-1");
-    },
-    async () => {
-      writes++;
-      return status();
-    },
-  );
+  const f = fixture(async () => {
+    reads++;
+    return parsePreparationStatus(failed, "asset-1");
+  });
   f.poller.setEnabled(true);
   await settle();
   assert.deepEqual(f.poller.getSnapshot().status, failed);
   assert.equal(f.poller.getSnapshot().error, null);
   assert.equal(f.queued(), false);
-  f.poller.prepare();
+  f.poller.check();
   await settle();
-  assert.equal(reads, 1);
-  assert.equal(writes, 0);
+  assert.equal(reads, 2);
+  assert.equal(f.queued(), false);
   f.poller.setEnabled(false);
 });
-test("ensure is explicit and only available for no-record legacy status", async () => {
-  let writes = 0;
-  const f = fixture(
-    async () => status("not_prepared"),
-    async () => {
-      writes++;
-      return status("pending");
-    },
-  );
+test("not_prepared is terminal, read-only and needs no prepare action", async () => {
+  let reads = 0;
+  const f = fixture(async () => {
+    reads++;
+    return status("not_prepared");
+  });
   f.poller.setEnabled(true);
   await settle();
-  assert.equal(writes, 0);
-  f.poller.prepare();
+  assert.equal(reads, 1);
+  assert.equal(f.poller.getSnapshot().status.status, "not_prepared");
+  assert.equal(f.queued(), false);
+  f.poller.check();
   await settle();
-  assert.equal(writes, 1);
-  assert.equal(f.queued(), true);
-  f.poller.prepare();
-  await settle();
-  assert.equal(writes, 1);
+  assert.equal(reads, 2);
   f.poller.setEnabled(false);
 });
 test("background/stale session ignores late results; resumed request never overlaps", async () => {

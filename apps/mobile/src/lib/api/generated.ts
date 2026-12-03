@@ -65,10 +65,19 @@ export type MediaStatus = {
     | "rejected"
     | "validation_failed";
   attempts: number;
-  maxAttempts: 4;
+  maxAttempts: 2;
   failureCode: string | null;
   updatedAt: string;
   validatedAt: string | null;
+};
+
+export type MediaPreparationStatus = {
+  assetId: string;
+  status: "not_prepared" | "pending" | "preparing" | "ready" | "failed";
+  attempts: number;
+  failureCode: string | null;
+  updatedAt: string;
+  preparedAt: string | null;
 };
 
 export type Error = {
@@ -81,3 +90,4 @@ export type CompleteUploadPart = CompleteUploadRequest["parts"][number];
 export type SignedUploadPart = SignedUploadParts["parts"][number];
 export type MediaAssetStatus = MediaStatus;
 export type MediaValidationState = MediaStatus["status"];
+export type MediaPreparationState = MediaPreparationStatus["status"];

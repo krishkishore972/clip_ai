@@ -110,8 +110,8 @@ export function parseMediaStatus(
     !validationStates.includes(data.status as MediaValidationState) ||
     !Number.isInteger(data.attempts) ||
     Number(data.attempts) < 0 ||
-    Number(data.attempts) > 4 ||
-    data.maxAttempts !== 4 ||
+    Number(data.attempts) > 2 ||
+    data.maxAttempts !== 2 ||
     !(
       data.failureCode === null ||
       (typeof data.failureCode === "string" &&
@@ -126,7 +126,7 @@ export function parseMediaStatus(
     assetId,
     status: data.status as MediaValidationState,
     attempts: data.attempts as number,
-    maxAttempts: 4,
+    maxAttempts: 2,
     failureCode: data.failureCode as string | null,
     updatedAt: data.updatedAt,
     validatedAt: data.validatedAt as string | null,

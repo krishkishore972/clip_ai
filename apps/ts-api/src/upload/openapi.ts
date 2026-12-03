@@ -3,6 +3,7 @@ import { principalSchema } from "../auth/schemas.js";
 import {
   completeUploadRequestSchema,
   createUploadRequestSchema,
+  mediaPreparationStatusResponseSchema,
   mediaStatusResponseSchema,
   signedPartsResponseSchema,
   signPartsRequestSchema,
@@ -97,6 +98,10 @@ export const uploadOpenApi = {
       parameters: [{ ...uploadParameter, name: "assetId" }],
       get: operation("getMediaStatus", 200, "MediaStatus"),
     },
+    "/media/{assetId}/preparation": {
+      parameters: [{ ...uploadParameter, name: "assetId" }],
+      get: operation("getMediaPreparation", 200, "MediaPreparationStatus"),
+    },
   },
   components: {
     securitySchemes: {
@@ -116,6 +121,7 @@ export const uploadOpenApi = {
       UploadSession: jsonSchema(uploadSessionResponseSchema),
       SignedUploadParts: jsonSchema(signedPartsResponseSchema),
       MediaStatus: jsonSchema(mediaStatusResponseSchema),
+      MediaPreparationStatus: jsonSchema(mediaPreparationStatusResponseSchema),
       Error: jsonSchema(
         z.strictObject({ code: z.string(), message: z.string() }),
       ),

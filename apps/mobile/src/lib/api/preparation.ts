@@ -1,21 +1,17 @@
 import type {
   MediaPreparationState,
   MediaPreparationStatus,
-} from "./generated-legacy";
+} from "./generated";
 import { AuthenticationRequired, validTimestamp } from "./uploads";
 
 export class PreparationReadError extends Error {
-  constructor(
-    readonly kind: "unavailable" | "temporary" | "invalid" | "not_ready",
-  ) {
+  constructor(readonly kind: "unavailable" | "temporary" | "invalid") {
     super(
       kind === "unavailable"
         ? "This video is unavailable."
-        : kind === "not_ready"
-          ? "Media preparation is not ready yet. Check preparation status."
-          : kind === "temporary"
-            ? "Media preparation is temporarily unavailable. Try again later."
-            : "Could not read a valid preparation response. Try again later.",
+        : kind === "temporary"
+          ? "Media preparation is temporarily unavailable. Try again later."
+          : "Could not read a valid preparation response. Try again later.",
     );
   }
 }
@@ -106,13 +102,11 @@ export function createPreparationApi(
       throw new Error();
   } catch {
     throw new Error(
-      "Set EXPO_PUBLIC_API_URL to your device-reachable Go API URL.",
+      "Set EXPO_PUBLIC_API_URL to your device-reachable API URL.",
     );
   }
   async function request<T>(
     assetId: string,
-    endpoint: "preparation",
-    method: "GET" | "POST",
     signal: AbortSignal,
     parse: (data: unknown) => T,
   ): Promise<T> {
@@ -132,9 +126,9 @@ export function createPreparationApi(
       controller.signal.throwIfAborted();
       if (!cookie.trim()) throw new AuthenticationRequired();
       const response = await fetcher(
-        `${base.toString().replace(/\/$/, "")}/media/${encodeURIComponent(assetId)}/${endpoint}`,
+        `${base.toString().replace(/\/$/, "")}/media/${encodeURIComponent(assetId)}/preparation`,
         {
-          method,
+          method: "GET",
           headers: {
             Accept: "application/json",
             Cookie: cookie,
@@ -148,9 +142,8 @@ export function createPreparationApi(
       if (response.status === 401) throw new AuthenticationRequired();
       if (response.status === 404)
         throw new PreparationReadError("unavailable");
-      if (response.status === 409) throw new PreparationReadError("not_ready");
       if (response.status === 503) throw new PreparationReadError("temporary");
-      if (response.status !== (method === "POST" ? 202 : 200)) return invalid();
+      if (response.status !== 200) return invalid();
       return parse(await response.json());
     } catch (error) {
       if (
@@ -166,12 +159,6 @@ export function createPreparationApi(
   }
   return {
     status: (assetId: string, signal: AbortSignal) =>
-      request(assetId, "preparation", "GET", signal, (data) =>
-        parsePreparationStatus(data, assetId),
-      ),
-    ensure: (assetId: string, signal: AbortSignal) =>
-      request(assetId, "preparation", "POST", signal, (data) =>
-        parsePreparationStatus(data, assetId),
-      ),
+      request(assetId, signal, (data) => parsePreparationStatus(data, assetId)),
   };
 }

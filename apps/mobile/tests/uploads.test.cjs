@@ -502,7 +502,7 @@ const mediaStatus = {
   assetId: "b".repeat(32),
   status: "uploaded_unvalidated",
   attempts: 0,
-  maxAttempts: 4,
+  maxAttempts: 2,
   failureCode: null,
   updatedAt: "2026-11-19T10:00:00Z",
   validatedAt: null,
@@ -547,11 +547,11 @@ test("media status fail-closed parser rejects unknown state, mismatched ID and m
     {},
     { ...mediaStatus, status: "processing" },
     { ...mediaStatus, assetId: "other" },
-    ...[-1, 5, 0.5, "1", null].map((attempts) => ({
+    ...[-1, 3, 5, 0.5, "1", null].map((attempts) => ({
       ...mediaStatus,
       attempts,
     })),
-    ...[-1, 0, 1, 2, 3, 5, 0.5, "4", null, undefined].map((maxAttempts) => ({
+    ...[-1, 0, 1, 3, 4, 5, 0.5, "2", null, undefined].map((maxAttempts) => ({
       ...mediaStatus,
       maxAttempts,
     })),
@@ -587,7 +587,7 @@ test("media status fail-closed parser rejects unknown state, mismatched ID and m
     const data = {
       ...mediaStatus,
       status: state,
-      attempts: 4,
+      attempts: 2,
       failureCode: "AUDIO_REQUIRED",
       validatedAt: "2026-11-19T10:00:00.123456789+00:00",
     };

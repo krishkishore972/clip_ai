@@ -168,7 +168,7 @@ export async function testUploadWorkflow(t: TestContext, prisma: PrismaClient) {
             assetId: row.id,
             status: "uploaded_unvalidated",
             attempts: 0,
-            maxAttempts: 4,
+            maxAttempts: 2,
             failureCode: null,
             updatedAt: asset.updated_at.toISOString(),
             validatedAt: null,

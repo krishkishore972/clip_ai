@@ -4,6 +4,7 @@ import type { Principal } from "../auth/schemas.js";
 import { principalSchema } from "../auth/schemas.js";
 import { UploadError } from "../upload/errors.js";
 import type { MediaStatusReader } from "../upload/media-status.js";
+import type { MediaPreparationReader } from "../upload/media-preparation.js";
 import type { UploadService } from "../upload/service.js";
 import {
   InvalidUploadSession,
@@ -15,6 +16,7 @@ import {
   uploadSessionResponseSchema,
   signedPartsResponseSchema,
   mediaStatusResponseSchema,
+  mediaPreparationStatusResponseSchema,
 } from "../upload/contracts.js";
 
 export type UploadRoutesService = Pick<
@@ -158,8 +160,32 @@ export function mediaStatusHandler(
       if (!reader) throw new UploadError("upload_unavailable");
       const id =
         typeof req.params.assetId === "string" ? req.params.assetId : "";
+      res.set("Cache-Control", "no-store");
       res.json(
         mediaStatusResponseSchema.parse(await reader.read(principal, id)),
+      );
+    } catch (error) {
+      next(error);
+    }
+  };
+}
+
+// Separate from validation: preparation has its own lifecycle and failure
+// codes. Read-only, so it never creates work.
+export function mediaPreparationHandler(
+  reader?: Pick<MediaPreparationReader, "read">,
+): RequestHandler {
+  return async (req, res, next) => {
+    try {
+      const principal = principalSchema.parse(res.locals.principal);
+      if (!reader) throw new UploadError("upload_unavailable");
+      const id =
+        typeof req.params.assetId === "string" ? req.params.assetId : "";
+      res.set("Cache-Control", "no-store");
+      res.json(
+        mediaPreparationStatusResponseSchema.parse(
+          await reader.read(principal, id),
+        ),
       );
     } catch (error) {
       next(error);

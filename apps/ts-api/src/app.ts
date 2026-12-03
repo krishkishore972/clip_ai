@@ -9,16 +9,19 @@ import { errorHandler } from "./middleware/error-handler.js";
 import { auth } from "./lib/auth.js";
 import {
   createUploadRouter,
+  mediaPreparationHandler,
   mediaStatusHandler,
   uploadErrorHandler,
   type UploadRoutesService,
 } from "./handlers/uploads.js";
 import type { MediaStatusReader } from "./upload/media-status.js";
+import type { MediaPreparationReader } from "./upload/media-preparation.js";
 
 interface AppOptions {
   readSession?: SessionReader;
   uploads?: UploadRoutesService;
   mediaStatus?: Pick<MediaStatusReader, "read">;
+  mediaPreparation?: Pick<MediaPreparationReader, "read">;
   apiBaseUrl?: string;
 }
 
@@ -47,6 +50,11 @@ export function createApp(options: AppOptions = {}) {
     "/media/:assetId/status",
     createRequireSession(options.readSession),
     mediaStatusHandler(options.mediaStatus),
+  );
+  app.get(
+    "/media/:assetId/preparation",
+    createRequireSession(options.readSession),
+    mediaPreparationHandler(options.mediaPreparation),
   );
 
   const notFound: RequestHandler = (_req, res) => {

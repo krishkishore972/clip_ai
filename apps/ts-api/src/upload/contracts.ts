@@ -67,8 +67,8 @@ export const mediaStatusResponseSchema = z.strictObject({
     "rejected",
     "validation_failed",
   ]),
-  attempts: z.number().int().min(0).max(4),
-  maxAttempts: z.literal(4),
+  attempts: z.number().int().min(0).max(2),
+  maxAttempts: z.literal(2),
   failureCode: z
     .string()
     .regex(/^[A-Z][A-Z0-9_]{0,63}$/)
@@ -79,3 +79,20 @@ export const mediaStatusResponseSchema = z.strictObject({
 export type UploadSessionResponse = z.infer<typeof uploadSessionResponseSchema>;
 export type SignedPartsResponse = z.infer<typeof signedPartsResponseSchema>;
 export type MediaStatusResponse = z.infer<typeof mediaStatusResponseSchema>;
+
+// Preparation is separate from validation and exposes no storage identity.
+// A missing row is reported as "not_prepared" rather than an error.
+export const mediaPreparationStatusResponseSchema = z.strictObject({
+  assetId: uploadIdSchema,
+  status: z.enum(["not_prepared", "pending", "preparing", "ready", "failed"]),
+  attempts: z.number().int().min(0).max(2),
+  failureCode: z
+    .string()
+    .regex(/^[A-Z][A-Z0-9_]{0,63}$/)
+    .nullable(),
+  updatedAt: z.iso.datetime(),
+  preparedAt: z.iso.datetime().nullable(),
+});
+export type MediaPreparationStatusResponse = z.infer<
+  typeof mediaPreparationStatusResponseSchema
+>;

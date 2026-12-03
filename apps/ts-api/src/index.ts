@@ -9,6 +9,7 @@ import { UploadSessionClaimStore } from "./upload/claim-store.js";
 import { UploadCompletionStore } from "./upload/completion-store.js";
 import { UploadService } from "./upload/service.js";
 import { MediaStatusReader } from "./upload/media-status.js";
+import { MediaPreparationReader } from "./upload/media-preparation.js";
 
 // Configuration validation only; startup does not contact AWS.
 const uploadConfig = loadUploadConfig(process.env);
@@ -24,6 +25,7 @@ const uploads = new UploadService(
 const app = createApp({
   uploads,
   mediaStatus: new MediaStatusReader(prisma),
+  mediaPreparation: new MediaPreparationReader(prisma),
   apiBaseUrl: process.env.BETTER_AUTH_URL,
 });
 

@@ -9,17 +9,13 @@ import { createPreparationPoller } from "@/lib/uploads/preparation-poller";
 
 export function MediaPreparationStatus({ assetId }: { assetId: string }) {
   const [poller] = useState(() =>
-    createPreparationPoller(
-      (signal) => configuredPreparationApi().status(assetId, signal),
-      (signal) => configuredPreparationApi().ensure(assetId, signal),
+    createPreparationPoller((signal) =>
+      configuredPreparationApi().status(assetId, signal),
     ),
   );
   useEffect(() => {
     poller.setRead((signal) =>
       configuredPreparationApi().status(assetId, signal),
-    );
-    poller.setEnsure((signal) =>
-      configuredPreparationApi().ensure(assetId, signal),
     );
   }, [assetId, poller]);
   const snapshot = useSyncExternalStore(
@@ -80,14 +76,10 @@ export function MediaPreparationStatus({ assetId }: { assetId: string }) {
         onPress={poller.check}
       />
       {snapshot.status?.status === "not_prepared" && (
-        <ActionButton
-          label="Prepare media"
-          variant="secondary"
-          busy={snapshot.checking}
-          busyLabel="Requesting preparation…"
-          disabled={snapshot.authenticationRequired}
-          onPress={poller.prepare}
-        />
+        <AppText variant="caption" tone="secondary">
+          Preparation is created automatically for new uploads. Checking status
+          never starts work.
+        </AppText>
       )}
       <AppText variant="caption" tone="secondary">
         Preparation is separate from validation. No project, transcript or clips

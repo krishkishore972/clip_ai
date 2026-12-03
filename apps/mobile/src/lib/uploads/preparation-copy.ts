@@ -1,4 +1,4 @@
-import type { MediaPreparationStatus } from "../api/generated-legacy";
+import type { MediaPreparationStatus } from "../api/generated";
 
 export function preparationCopy(value: MediaPreparationStatus | null) {
   switch (value?.status) {
@@ -6,7 +6,7 @@ export function preparationCopy(value: MediaPreparationStatus | null) {
       return {
         title: "Not prepared",
         detail:
-          "This older video has no media preparation. You can prepare it once below.",
+          "This video has no audio preparation. New uploads are prepared automatically after validation.",
       };
     case "pending":
       return {
