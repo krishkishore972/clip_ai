@@ -8,6 +8,8 @@ import { z } from "zod";
 import { testUploadClaims } from "./helpers/upload-claims.js";
 import { testUploadWorkflow } from "./helpers/upload-workflow.js";
 import { testDispatcher } from "./helpers/dispatcher.js";
+import { testMediaClaims } from "./helpers/media-claims.js";
+import { testMediaProcessing } from "./helpers/media-processing.js";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "../src/generated/prisma/client.js";
 import {
@@ -270,6 +272,8 @@ test(
             });
             await testUploadClaims(storeTest, prismaClient);
             await testUploadWorkflow(storeTest, prismaClient);
+            await testMediaClaims(storeTest, prismaClient);
+            await testMediaProcessing(storeTest, prismaClient);
           } finally {
             await prismaClient.$disconnect();
           }

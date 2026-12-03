@@ -42,6 +42,10 @@ export class BullMediaPublisher implements MediaPublisher {
           jobId,
           removeOnComplete: false,
           removeOnFail: false,
+          // Infrastructure errors before/around the database claim are retried.
+          // Asset-specific failures are finished in PostgreSQL and do not throw.
+          attempts: 3,
+          backoff: { type: "exponential", delay: 30_000 },
         });
         // add() ignores existing IDs. Verify persisted identity rather than
         // accepting a colliding job with different data as successful delivery.

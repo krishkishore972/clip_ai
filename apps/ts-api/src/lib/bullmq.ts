@@ -1,4 +1,4 @@
-import { Queue, type QueueOptions } from "bullmq";
+import { Queue, type QueueOptions, type WorkerOptions } from "bullmq";
 import { z } from "zod";
 import { loadRedisConfig, type RedisConfig } from "../config/redis.js";
 
@@ -32,6 +32,28 @@ export function mediaQueueOptions(
       retryStrategy: () => null,
     },
   } satisfies QueueOptions;
+}
+
+// A worker connection must allow blocking commands and reconnect, unlike the
+// fail-fast producer settings above. Never share a producer connection with a
+// BullMQ worker.
+export function mediaWorkerOptions(
+  config: RedisConfig,
+  prefix = MEDIA_QUEUE_PREFIX,
+): WorkerOptions {
+  const validated = loadRedisConfig(config);
+  if (!/^[A-Za-z0-9_-]{1,80}$/.test(prefix)) {
+    throw new Error("Invalid media queue prefix");
+  }
+  return {
+    prefix,
+    concurrency: 1,
+    connection: {
+      url: validated.REDIS_URL,
+      maxRetriesPerRequest: null,
+      connectTimeout: 5000,
+    },
+  };
 }
 
 export function createMediaQueue(

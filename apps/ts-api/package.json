@@ -6,6 +6,8 @@
   "scripts": {
     "dispatcher": "tsx src/dispatcher.ts",
     "dispatcher:start": "node dist/dispatcher.js",
+    "worker": "tsx src/worker.ts",
+    "worker:start": "node dist/worker.js",
     "gen:openapi": "tsx scripts/generate-openapi.ts",
     "gen:prisma": "prisma generate --schema prisma/schema.prisma",
     "test": "tsx --test tests/*.test.ts",
