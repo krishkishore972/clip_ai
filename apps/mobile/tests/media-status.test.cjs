@@ -12,10 +12,10 @@ const { AuthenticationRequired } = require(
 );
 
 const status = (state = "uploaded_unvalidated") => ({
-  assetId: "asset-1",
+  assetId: "b".repeat(32),
   status: state,
   attempts: 1,
-  maxAttempts: 2,
+  maxAttempts: 4,
   failureCode: null,
   updatedAt: "2026-11-19T10:00:00Z",
   validatedAt: null,

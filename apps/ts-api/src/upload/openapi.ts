@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { principalSchema } from "../auth/schemas.js";
 import {
   completeUploadRequestSchema,
   createUploadRequestSchema,
@@ -58,6 +59,9 @@ export const uploadOpenApi = {
   },
   security: [{ betterAuthSession: [] }],
   paths: {
+    "/me": {
+      get: operation("getCurrentUser", 200, "Me"),
+    },
     "/uploads": {
       post: operation(
         "createUpload",
@@ -105,6 +109,7 @@ export const uploadOpenApi = {
       },
     },
     schemas: {
+      Me: jsonSchema(principalSchema),
       CreateUploadRequest: jsonSchema(createUploadRequestSchema),
       SignUploadPartsRequest: jsonSchema(signPartsRequestSchema),
       CompleteUploadRequest: jsonSchema(completeUploadRequestSchema),

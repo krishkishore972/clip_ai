@@ -167,7 +167,7 @@ test("listParts reads every page and preserves exact ETags", async () => {
       body: "<ListPartsResult><IsTruncated>true</IsTruncated><NextPartNumberMarker>1</NextPartNumberMarker><Part><PartNumber>1</PartNumber><ETag>&quot;first&quot;</ETag><Size>16777216</Size></Part></ListPartsResult>",
     },
     {
-      body: "<ListPartsResult><IsTruncated>false</IsTruncated><Part><PartNumber>2</PartNumber><ETag>&quot;last&quot;</ETag><Size>100</Size></Part></ListPartsResult>",
+      body: "<ListPartsResult><IsTruncated>false</IsTruncated><NextPartNumberMarker>2</NextPartNumberMarker><Part><PartNumber>2</PartNumber><ETag>&quot;last&quot;</ETag><Size>100</Size></Part></ListPartsResult>",
     },
   ]);
   try {
@@ -181,10 +181,41 @@ test("listParts reads every page and preserves exact ETags", async () => {
   }
 });
 
+test("terminal part page stops despite a nonempty continuation marker", async () => {
+  const { storage, requests, client } = fixture([
+    {
+      body: "<ListPartsResult><IsTruncated>false</IsTruncated><PartNumberMarker>0</PartNumberMarker><NextPartNumberMarker>1</NextPartNumberMarker><Part><PartNumber>1</PartNumber><ETag>&quot;part&quot;</ETag><Size>7900432</Size></Part></ListPartsResult>",
+    },
+  ]);
+  try {
+    assert.deepEqual(await storage.listParts(object, signal()), [
+      { partNumber: 1, eTag: '"part"', sizeBytes: 7_900_432 },
+    ]);
+    assert.equal(requests.length, 1);
+  } finally {
+    client.destroy();
+  }
+});
+
+test("empty terminal page stops despite a zero continuation marker", async () => {
+  const { storage, requests, client } = fixture([
+    {
+      body: "<ListPartsResult><IsTruncated>false</IsTruncated><NextPartNumberMarker>0</NextPartNumberMarker></ListPartsResult>",
+    },
+  ]);
+  try {
+    assert.deepEqual(await storage.listParts(object, signal()), []);
+    assert.equal(requests.length, 1);
+  } finally {
+    client.destroy();
+  }
+});
+
 test("malformed or nonadvancing part pages do not return partial success", async () => {
   for (const body of [
     "<ListPartsResult><IsTruncated>true</IsTruncated></ListPartsResult>",
     "<ListPartsResult><Part><PartNumber>1</PartNumber></Part></ListPartsResult>",
+    "<ListPartsResult><Part><PartNumber>1</PartNumber><ETag>&quot;part&quot;</ETag><Size>100</Size></Part></ListPartsResult>",
   ]) {
     const { storage, client } = fixture([{ body }]);
     try {

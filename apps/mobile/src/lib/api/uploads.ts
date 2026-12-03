@@ -15,6 +15,39 @@ export class AuthenticationRequired extends Error {
   }
 }
 
+const uploadErrorCodes = new Set([
+  "invalid_upload",
+  "upload_not_found",
+  "upload_conflict",
+  "file_too_large",
+  "upload_unavailable",
+  "UNAUTHENTICATED",
+  "FORBIDDEN_ORIGIN",
+  "UNSUPPORTED_CONTENT_TYPE",
+  "INVALID_JSON",
+  "REQUEST_TOO_LARGE",
+  "INTERNAL_ERROR",
+]);
+
+export class UploadRequestError extends Error {
+  readonly code: string | undefined;
+
+  constructor(
+    readonly status: number,
+    code?: string,
+  ) {
+    super(
+      status === 409
+        ? "This upload is busy or no longer active. Check its status before trying again."
+        : status === 503
+          ? "Upload service is temporarily unavailable. The previous operation may have succeeded."
+          : `Upload request failed (HTTP ${status}).`,
+    );
+    // Never reflect arbitrary provider codes/messages into diagnostics.
+    this.code = code && uploadErrorCodes.has(code) ? code : undefined;
+  }
+}
+
 export class MediaStatusReadError extends Error {
   constructor(kind: "unavailable" | "temporary" | "invalid") {
     super(
@@ -73,14 +106,12 @@ export function parseMediaStatus(
   const data = value as Record<string, unknown>;
   if (
     data.assetId !== assetId ||
-    !/^[A-Za-z0-9_.:-]{1,128}$/.test(assetId) ||
+    !/^[a-f0-9]{32}$/.test(assetId) ||
     !validationStates.includes(data.status as MediaValidationState) ||
     !Number.isInteger(data.attempts) ||
     Number(data.attempts) < 0 ||
     Number(data.attempts) > 4 ||
-    !Number.isInteger(data.maxAttempts) ||
-    Number(data.maxAttempts) < 1 ||
-    Number(data.maxAttempts) > 2 ||
+    data.maxAttempts !== 4 ||
     !(
       data.failureCode === null ||
       (typeof data.failureCode === "string" &&
@@ -95,7 +126,7 @@ export function parseMediaStatus(
     assetId,
     status: data.status as MediaValidationState,
     attempts: data.attempts as number,
-    maxAttempts: data.maxAttempts as number,
+    maxAttempts: 4,
     failureCode: data.failureCode as string | null,
     updatedAt: data.updatedAt,
     validatedAt: data.validatedAt as string | null,
@@ -124,7 +155,7 @@ export function createUploadApi(
       throw new Error();
   } catch {
     throw new Error(
-      "Set EXPO_PUBLIC_API_URL to your device-reachable Go API URL.",
+      "Set EXPO_PUBLIC_API_URL to your device-reachable TypeScript API URL.",
     );
   }
   const url = base.toString().replace(/\/$/, "");
@@ -152,6 +183,7 @@ export function createUploadApi(
     } catch (error) {
       if (
         error instanceof AuthenticationRequired ||
+        error instanceof UploadRequestError ||
         error instanceof MediaStatusReadError
       )
         throw error;
@@ -184,7 +216,6 @@ export function createUploadApi(
     path: string,
     method: string,
     signal: AbortSignal,
-    session?: UploadSession,
     body?: unknown,
   ): Promise<T> {
     return send(
@@ -195,7 +226,6 @@ export function createUploadApi(
           Accept: "application/json",
           ...(await authorization(signal)),
           ...(body === undefined ? {} : { "Content-Type": "application/json" }),
-          ...(session ? { "Upload-Token": session.uploadToken } : {}),
         },
         body: body === undefined ? undefined : JSON.stringify(body),
       },
@@ -204,12 +234,27 @@ export function createUploadApi(
         const expected = method === "DELETE" ? 204 : path === "" ? 201 : 200;
         if (response.status !== expected) {
           if (response.status === 401) throw new AuthenticationRequired();
-          throw new Error(`Upload request failed (HTTP ${response.status}).`);
+          let code: string | undefined;
+          try {
+            const data: unknown = await response.json();
+            if (
+              data &&
+              typeof data === "object" &&
+              "code" in data &&
+              typeof data.code === "string"
+            ) {
+              code = data.code;
+            }
+          } catch {
+            // Error bodies may be empty or non-JSON. HTTP status is sufficient.
+          }
+          throw new UploadRequestError(response.status, code);
         }
         if (response.status === 204) return undefined as T;
-        // Shapes come from our Go API contract; detailed client-side parsers are deferred.
+        // Shapes come from the TS API contract; full response parsing is deferred.
         return (await response.json()) as T;
       },
+      125_000, // Server control handlers have a 120-second operation budget.
     );
   }
 
@@ -220,7 +265,7 @@ export function createUploadApi(
       assetId: string,
       signal: AbortSignal,
     ): Promise<MediaAssetStatus> {
-      if (!/^[A-Za-z0-9_.:-]{1,128}$/.test(assetId))
+      if (!/^[a-f0-9]{32}$/.test(assetId))
         throw new MediaStatusReadError("invalid");
       return send(
         `${url}/media/${encodeURIComponent(assetId)}/status`,
@@ -273,7 +318,7 @@ export function createUploadApi(
       );
     },
     create: (file: CreateUploadRequest, signal: AbortSignal) =>
-      request<UploadSession>("", "POST", signal, undefined, file),
+      request<UploadSession>("", "POST", signal, file),
     async signPart(
       session: UploadSession,
       partNumber: number,
@@ -283,7 +328,6 @@ export function createUploadApi(
         `${path(session)}/parts/sign`,
         "POST",
         signal,
-        session,
         { partNumbers: [partNumber] },
       );
       const part = result.parts?.[0];
@@ -327,22 +371,18 @@ export function createUploadApi(
       const eTag = response.headers.get("ETag");
       if (!eTag)
         throw new Error("S3 did not return an ETag for the video part.");
-      return eTag; // Preserve the quotes; Go/S3 need this exact value for completion.
+      return eTag; // Preserve the exact value, including quotes, for S3 completion.
     },
     complete: (
       session: UploadSession,
       parts: CompleteUploadPart[],
       signal: AbortSignal,
     ) =>
-      request<UploadSession>(
-        `${path(session)}/complete`,
-        "POST",
-        signal,
-        session,
-        { parts },
-      ),
+      request<UploadSession>(`${path(session)}/complete`, "POST", signal, {
+        parts,
+      }),
     abort: (session: UploadSession, signal: AbortSignal) =>
-      request<void>(path(session), "DELETE", signal, session),
+      request<void>(path(session), "DELETE", signal),
   };
 }
 

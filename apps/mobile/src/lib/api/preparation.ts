@@ -1,7 +1,7 @@
 import type {
   MediaPreparationState,
   MediaPreparationStatus,
-} from "./generated";
+} from "./generated-legacy";
 import { AuthenticationRequired, validTimestamp } from "./uploads";
 
 export class PreparationReadError extends Error {

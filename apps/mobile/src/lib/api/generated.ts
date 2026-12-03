@@ -1,93 +1,83 @@
-// Generated from apps/api/openapi/openapi.yaml. Do not edit.
+// Generated from apps/ts-api/openapi/openapi.json. Do not edit.
 // Regenerate: pnpm --filter mobile gen:api
 
-export type MediaPreparationState = "not_prepared" | "pending" | "preparing" | "ready" | "failed";
-
-export type MediaPreparationStatus = {
-  "assetId": Token;
-  "status": MediaPreparationState;
-  "attempts": number;
-  "failureCode": string | null;
-  "updatedAt": string;
-  "preparedAt": string | null;
-};
-
 export type Me = {
-  "userId": string;
-};
-
-export type MediaValidationState = "uploaded_unvalidated" | "validating" | "ready" | "rejected" | "validation_failed";
-
-export type MediaAssetStatus = {
-  "assetId": Token;
-  "status": MediaValidationState;
-  "attempts": number;
-  "maxAttempts": number;
-  "failureCode": string | null;
-  "updatedAt": string;
-  "validatedAt": string | null;
-};
-
-export type Token = string;
-
-export type PartNumber = number;
-
-export type ClipPreferences = {
-  "candidateCount": number;
-  "minDurationMs": number;
-  "maxDurationMs": number;
+  userId: string;
 };
 
 export type CreateUploadRequest = {
-  "filename": string;
-  "sizeBytes": number;
-  "contentType": "video/mp4" | "video/quicktime" | "video/webm";
-  "clipPreferences": ClipPreferences;
+  filename: string;
+  contentType: "video/mp4" | "video/quicktime" | "video/webm";
+  sizeBytes: number;
+  clipPreferences: {
+    candidateCount: number;
+    minDurationMs: number;
+    maxDurationMs: number;
+  };
 };
 
 export type SignUploadPartsRequest = {
-  "partNumbers": (PartNumber)[];
-};
-
-export type CompleteUploadPart = {
-  "partNumber": PartNumber;
-  "eTag": string;
+  partNumbers: number[];
 };
 
 export type CompleteUploadRequest = {
-  "parts": (CompleteUploadPart)[];
-};
-
-export type UploadedPart = {
-  "partNumber": PartNumber;
-  "eTag": string;
-  "sizeBytes": number;
+  parts: {
+    partNumber: number;
+    eTag: string;
+  }[];
 };
 
 export type UploadSession = {
-  "uploadId": Token;
-  "uploadToken": string;
-  "status": "uploading" | "uploaded_unvalidated";
-  "partSizeBytes": number;
-  "partCount": number;
-  "expiresAt": string;
-  "uploadedParts": (UploadedPart)[] | null;
-};
-
-export type SignedUploadPart = {
-  "partNumber": PartNumber;
-  "url": string;
-  "headers": Record<string, string> | null;
-  "expiresAt": string;
+  uploadId: string;
+  status:
+    | "uploading"
+    | "completing"
+    | "aborting"
+    | "aborted"
+    | "uploaded_unvalidated";
+  partSizeBytes: number;
+  partCount: number;
+  expiresAt: string;
+  uploadedParts:
+    | {
+        partNumber: number;
+        eTag: string;
+        sizeBytes: number;
+      }[]
+    | null;
 };
 
 export type SignedUploadParts = {
-  "parts": (SignedUploadPart)[];
+  parts: {
+    partNumber: number;
+    url: string;
+    headers: Record<string, string>;
+    expiresAt: string;
+  }[];
 };
 
-export type APIError = {
-  "code": string;
-  "message": string;
-  "details"?: unknown;
-  "traceId"?: string;
+export type MediaStatus = {
+  assetId: string;
+  status:
+    | "uploaded_unvalidated"
+    | "validating"
+    | "ready"
+    | "rejected"
+    | "validation_failed";
+  attempts: number;
+  maxAttempts: 4;
+  failureCode: string | null;
+  updatedAt: string;
+  validatedAt: string | null;
 };
+
+export type Error = {
+  code: string;
+  message: string;
+};
+
+export type ClipPreferences = CreateUploadRequest["clipPreferences"];
+export type CompleteUploadPart = CompleteUploadRequest["parts"][number];
+export type SignedUploadPart = SignedUploadParts["parts"][number];
+export type MediaAssetStatus = MediaStatus;
+export type MediaValidationState = MediaStatus["status"];

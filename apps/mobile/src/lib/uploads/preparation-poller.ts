@@ -1,4 +1,4 @@
-import type { MediaPreparationStatus } from "../api/generated";
+import type { MediaPreparationStatus } from "../api/generated-legacy";
 import { AuthenticationRequired } from "../api/uploads";
 import { PreparationReadError } from "../api/preparation";
 

@@ -4,7 +4,20 @@ import type {
   CreateUploadRequest,
   UploadSession,
 } from "../api/generated";
-import type { UploadApi } from "../api/uploads";
+import {
+  AuthenticationRequired,
+  UploadRequestError,
+  type UploadApi,
+} from "../api/uploads";
+
+function safeFailure(error: unknown, cancelled = false): string {
+  if (error instanceof UploadRequestError) {
+    return `HTTP ${error.status}${error.code ? ` (${error.code})` : ""}`;
+  }
+  if (error instanceof AuthenticationRequired) return "Authentication required";
+  if (cancelled) return "Request cancelled";
+  return "Network, timeout, or invalid response";
+}
 
 export type VideoMetadata = Pick<
   CreateUploadRequest,
@@ -126,7 +139,6 @@ export async function uploadVideo({
       signal.throwIfAborted();
       if (
         !session.uploadId ||
-        !session.uploadToken ||
         session.status !== "uploading" ||
         !Number.isSafeInteger(session.partSizeBytes) ||
         session.partSizeBytes <= 0 ||
@@ -172,18 +184,23 @@ export async function uploadVideo({
     if (session) {
       try {
         await api.abort(session, new AbortController().signal);
-      } catch {
-        cleanup =
-          " S3 cleanup was not confirmed; unfinished parts may need bucket lifecycle cleanup.";
+      } catch (abortError) {
+        cleanup = ` S3 cleanup was not confirmed (${safeFailure(abortError)}); unfinished parts may need bucket lifecycle cleanup.`;
       }
     } else {
       cleanup =
         " If creation reached the server, unfinished parts may need bucket lifecycle cleanup.";
     }
-    if (completing)
+    if (completing) {
+      const uploadId = session?.uploadId;
+      const identifier =
+        typeof uploadId === "string" && /^[a-f0-9]{32}$/.test(uploadId)
+          ? ` Upload ID: ${uploadId}.`
+          : "";
       throw new Error(
-        `Completion was not confirmed. The video may already be stored; it was not deleted.${cleanup}`,
+        `Completion was not confirmed (${safeFailure(error, signal.aborted)}). The video may already be stored; it was not deleted.${identifier}${cleanup}`,
       );
+    }
     const message = signal.aborted
       ? "Upload stopped."
       : error instanceof Error

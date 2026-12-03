@@ -6,6 +6,7 @@ allowBuilds:
   '@tailwindcss/oxide': false
   browser-tabs-lock: false
   core-js: false
+  msgpackr-extract: set this to true or false
   prisma: true
 minimumReleaseAgeExclude:
   - '@expo/cli@58.1.20'

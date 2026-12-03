@@ -188,13 +188,17 @@ export class S3UploadStorage {
             sizeBytes: parsed.data.Size,
           });
         }
-        if (page.IsTruncated) {
-          const next = Number(page.NextPartNumberMarker);
-          if (!Number.isInteger(next) || next <= marker || next > 10_000) {
-            throw new UploadStorageError("unavailable");
-          }
-          marker = next;
+        // S3 can return a continuation marker even on the final page. The SDK
+        // paginator follows that marker, so explicitly honor IsTruncated first.
+        if (page.IsTruncated === false) break;
+        if (page.IsTruncated !== true) {
+          throw new UploadStorageError("unavailable");
         }
+        const next = Number(page.NextPartNumberMarker);
+        if (!Number.isInteger(next) || next <= marker || next > 10_000) {
+          throw new UploadStorageError("unavailable");
+        }
+        marker = next;
       }
       return parts;
     });

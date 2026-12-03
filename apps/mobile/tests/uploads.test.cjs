@@ -12,7 +12,7 @@ const {
 } = require(join(process.env.UPLOAD_TEST_BUILD_DIR, "uploads/upload-video.js"));
 
 const API = "http://127.0.0.1:8080";
-const TOKEN = "payload.signature";
+const LEAKED_VALUE = "must-not-forward";
 const file = {
   ...videoMetadata("sample.mp4", 10),
   clipPreferences: {
@@ -22,8 +22,7 @@ const file = {
   },
 };
 const session = {
-  uploadId: "upload-1",
-  uploadToken: TOKEN,
+  uploadId: "a".repeat(32),
   status: "uploading",
   partSizeBytes: 4,
   partCount: 3,
@@ -46,7 +45,7 @@ function fixture(options = {}) {
   const controller = new AbortController();
   let closed = false;
   let putActive = false;
-  let tokenCalls = 0;
+  let cookieCalls = 0;
   const source = {
     sizeBytes: 10,
     async read(offset, length) {
@@ -67,6 +66,8 @@ function fixture(options = {}) {
         assert.equal(request.method, "PUT");
         assert.equal(request.headers["Upload-Token"], undefined);
         assert.equal(request.headers.Cookie, undefined);
+        assert.equal(request.headers.Authorization, undefined);
+        assert.equal(request.credentials, "omit");
         assert.ok(request.body instanceof Uint8Array);
         events.push("put");
         puts.push([...request.body]);
@@ -95,6 +96,9 @@ function fixture(options = {}) {
       }
       const path = url.slice(API.length);
       assert.equal(request.headers.Cookie, "test-session-cookie");
+      assert.equal(request.headers["Upload-Token"], undefined);
+      assert.equal(request.headers.Authorization, undefined);
+      assert.equal(request.credentials, "omit");
       events.push(`${request.method} ${path}`);
       if (path === "/uploads") {
         assert.equal(request.headers["Upload-Token"], undefined);
@@ -102,7 +106,6 @@ function fixture(options = {}) {
         if (options.lostCreate) throw new Error("secret signed URL");
         return response(201, { ...session, ...options.plan });
       }
-      assert.equal(request.headers["Upload-Token"], TOKEN);
       if (request.method === "DELETE") {
         assert.equal(closed, true, "reader must close before remote abort");
         assert.equal(
@@ -115,7 +118,10 @@ function fixture(options = {}) {
           false,
           "cleanup uses fresh signal",
         );
-        return response(options.abortFails ? 409 : 204, {});
+        return response(
+          options.abortFails ? 409 : 204,
+          options.abortFails ? { code: "upload_conflict" } : {},
+        );
       }
       if (path.endsWith("/parts/sign")) {
         const partNumber = JSON.parse(request.body).partNumbers[0];
@@ -124,7 +130,11 @@ function fixture(options = {}) {
             {
               partNumber: options.wrongPart ? 99 : partNumber,
               url: "https://bucket.example.invalid/part?secret=signature",
-              headers: options.leakHeader ? { "Upload-Token": TOKEN } : {},
+              headers: options.leakHeaderName
+                ? { [options.leakHeaderName]: LEAKED_VALUE }
+                : options.leakHeader
+                  ? { "Upload-Token": LEAKED_VALUE }
+                  : {},
               expiresAt: session.expiresAt,
             },
           ],
@@ -136,14 +146,20 @@ function fixture(options = {}) {
           [1, 2, 3].map((partNumber) => ({ partNumber, eTag: '"quoted-tag"' })),
         );
         if (options.lostComplete) throw new Error("secret signed URL");
+        if (options.completeStatus) {
+          return response(options.completeStatus, {
+            code: options.errorCode ?? "upload_unavailable",
+            message: "private provider details https://secret.invalid",
+          });
+        }
         if (options.cancelComplete) controller.abort();
         return response(200, { ...session, status: "uploaded_unvalidated" });
       }
       assert.fail("unexpected request");
     },
     async () => {
-      tokenCalls++;
-      return options.expireAfterCreate && tokenCalls > 1
+      cookieCalls++;
+      return options.expireAfterCreate && cookieCalls > 1
         ? ""
         : "test-session-cookie";
     },
@@ -169,7 +185,7 @@ function fixture(options = {}) {
   };
 }
 
-test("create → sequential bounded chunks → complete, preserving bytes, token and quoted ETags", async () => {
+test("token-free create → sequential bounded chunks → complete, preserving bytes and quoted ETags", async () => {
   const f = fixture();
   assert.equal((await f.run()).status, "uploaded_unvalidated");
   assert.deepEqual(f.reads, [
@@ -233,7 +249,7 @@ test("failed part aborts without automatic retry or duplicate create", async () 
   await assert.rejects(f.run(), /part upload failed/);
   assert.equal(f.puts.length, 1);
   assert.equal(f.events.filter((e) => e === "POST /uploads").length, 1);
-  assert.equal(f.events.at(-1), "DELETE /uploads/upload-1");
+  assert.equal(f.events.at(-1), `DELETE /uploads/${session.uploadId}`);
   f.assertClosed();
 });
 
@@ -321,7 +337,7 @@ test("cancellation settles active PUT and closes reader before remote abort", as
   const f = fixture({ cancelPut: true });
   await assert.rejects(f.run(), /Upload stopped/);
   assert.ok(f.events.indexOf("put-settled") < f.events.indexOf("close"));
-  assert.equal(f.events.at(-1), "DELETE /uploads/upload-1");
+  assert.equal(f.events.at(-1), `DELETE /uploads/${session.uploadId}`);
   f.assertClosed();
 });
 
@@ -359,11 +375,26 @@ for (const [name, options, message] of [
     /invalid part upload instructions/,
   ],
   ["missing ETag", { noETag: true }, /ETag/],
+  [
+    "cookie header leak",
+    { leakHeaderName: "cOoKiE" },
+    /invalid part upload instructions/,
+  ],
+  [
+    "authorization header leak",
+    { leakHeaderName: "Authorization" },
+    /invalid part upload instructions/,
+  ],
+  [
+    "host header override",
+    { leakHeaderName: "Host" },
+    /invalid part upload instructions/,
+  ],
 ]) {
   test(`rejects ${name}, closes source and attempts abort`, async () => {
     const f = fixture(options);
     await assert.rejects(f.run(), message);
-    assert.equal(f.events.at(-1), "DELETE /uploads/upload-1");
+    assert.equal(f.events.at(-1), `DELETE /uploads/${session.uploadId}`);
     f.assertClosed();
   });
 }
@@ -397,6 +428,51 @@ test("lost completion does not report cancellation or retry the upload", async (
   f.assertClosed();
 });
 
+test("completion errors retain safe HTTP/code/ID diagnostics and cleanup status", async () => {
+  const f = fixture({ completeStatus: 503, abortFails: true });
+  await assert.rejects(f.run(), (error) => {
+    assert.match(
+      error.message,
+      /Completion was not confirmed \(HTTP 503 \(upload_unavailable\)\)/,
+    );
+    assert.ok(error.message.includes(`Upload ID: ${session.uploadId}.`));
+    assert.match(
+      error.message,
+      /cleanup was not confirmed \(HTTP 409 \(upload_conflict\)\)/,
+    );
+    assert.match(
+      error.message,
+      /video may already be stored; it was not deleted/,
+    );
+    assert.doesNotMatch(
+      error.message,
+      /private provider|secret\.invalid|signature/,
+    );
+    return true;
+  });
+  assert.equal(
+    f.events.filter((event) => event.endsWith("/complete")).length,
+    1,
+  );
+  assert.notEqual(f.progress.at(-1).phase, "complete");
+  f.assertClosed();
+});
+
+test("unrecognized server error codes and network errors cannot enter completion diagnostics", async () => {
+  for (const options of [
+    { completeStatus: 500, errorCode: "https://secret.invalid" },
+    { lostComplete: true },
+  ]) {
+    const f = fixture(options);
+    await assert.rejects(f.run(), (error) => {
+      assert.match(error.message, /Completion was not confirmed/);
+      assert.doesNotMatch(error.message, /secret|private provider|signed URL/);
+      return true;
+    });
+    f.assertClosed();
+  }
+});
+
 test("confirmed completion wins a late cancellation", async () => {
   const f = fixture({ cancelComplete: true });
   assert.equal((await f.run()).status, "uploaded_unvalidated");
@@ -423,46 +499,45 @@ test("metadata and API configuration checks", () => {
 });
 
 const mediaStatus = {
-  assetId: "asset-1",
+  assetId: "b".repeat(32),
   status: "uploaded_unvalidated",
   attempts: 0,
-  maxAttempts: 2,
+  maxAttempts: 4,
   failureCode: null,
   updatedAt: "2026-11-19T10:00:00Z",
   validatedAt: null,
 };
 
-test("media status only GETs the encoded API asset with a fresh session cookie and isolated headers", async () => {
-  let tokenReads = 0;
+test("media status only GETs the TS API asset with a fresh session cookie and isolated headers", async () => {
+  let cookieReads = 0;
   let requests = 0;
   const api = createUploadApi(
     API,
     async (url, request) => {
       requests++;
-      assert.equal(url, `${API}/media/asset%3A1/status`);
+      assert.equal(url, `${API}/media/${mediaStatus.assetId}/status`);
       assert.equal(request.method, "GET");
       assert.equal(request.body, undefined);
       assert.equal(request.redirect, "error");
       assert.deepEqual(request.headers, {
         Accept: "application/json",
-        Cookie: `token-${tokenReads}`,
+        Cookie: `cookie-${cookieReads}`,
       });
       return response(200, {
         ...mediaStatus,
-        assetId: "asset:1",
         privateProviderField: "discard",
       });
     },
-    async () => `token-${++tokenReads}`,
+    async () => `cookie-${++cookieReads}`,
   );
   for (let i = 0; i < 2; i++) {
     assert.deepEqual(
-      await api.mediaStatus("asset:1", new AbortController().signal),
-      { ...mediaStatus, assetId: "asset:1" },
+      await api.mediaStatus(mediaStatus.assetId, new AbortController().signal),
+      mediaStatus,
     );
   }
   assert.equal(requests, 2);
-  assert.equal(tokenReads, 2);
+  assert.equal(cookieReads, 2);
 });
 
 test("media status fail-closed parser rejects unknown state, mismatched ID and malformed required fields", async () => {
@@ -476,7 +551,7 @@ test("media status fail-closed parser rejects unknown state, mismatched ID and m
       ...mediaStatus,
       attempts,
     })),
-    ...[-1, 0, 3, 5, 0.5, "2", null, undefined].map((maxAttempts) => ({
+    ...[-1, 0, 1, 2, 3, 5, 0.5, "4", null, undefined].map((maxAttempts) => ({
       ...mediaStatus,
       maxAttempts,
     })),
@@ -498,7 +573,7 @@ test("media status fail-closed parser rejects unknown state, mismatched ID and m
       async () => "token",
     );
     await assert.rejects(
-      api.mediaStatus("asset-1", new AbortController().signal),
+      api.mediaStatus(mediaStatus.assetId, new AbortController().signal),
       /valid video status/,
     );
   }
@@ -522,7 +597,7 @@ test("media status fail-closed parser rejects unknown state, mismatched ID and m
       async () => "token",
     );
     assert.deepEqual(
-      await api.mediaStatus("asset-1", new AbortController().signal),
+      await api.mediaStatus(mediaStatus.assetId, new AbortController().signal),
       data,
     );
   }
@@ -540,7 +615,7 @@ test("media status safely handles 401, 404, 503, invalid JSON and secret-bearing
       async () => "token",
     );
     await assert.rejects(
-      api.mediaStatus("asset-1", new AbortController().signal),
+      api.mediaStatus(mediaStatus.assetId, new AbortController().signal),
       (error) => {
         assert.match(error.message, expected);
         assert.doesNotMatch(error.message, /secret/);
@@ -558,7 +633,7 @@ test("media status safely handles 401, 404, 503, invalid JSON and secret-bearing
   ]) {
     const api = createUploadApi(API, fetcher, async () => "token");
     await assert.rejects(
-      api.mediaStatus("asset-1", new AbortController().signal),
+      api.mediaStatus(mediaStatus.assetId, new AbortController().signal),
       (error) => {
         assert.doesNotMatch(error.message, /secret|private/);
         return true;
@@ -584,4 +659,83 @@ test("status read failure after completion never reuploads or aborts the asset",
     f.events.some((event) => event.startsWith("DELETE")),
     false,
   );
+});
+
+test("invalid TS asset IDs fail before network or cookie lookup", async () => {
+  const api = createUploadApi(
+    API,
+    async () => assert.fail("Invalid identity must not reach the network"),
+    async () => assert.fail("Invalid identity must not read credentials"),
+  );
+  for (const id of [
+    "asset-1",
+    "a".repeat(31),
+    "A".repeat(32),
+    "../asset",
+    "",
+  ]) {
+    await assert.rejects(
+      api.mediaStatus(id, new AbortController().signal),
+      /valid video status/,
+    );
+  }
+});
+
+test("409 and 503 control failures keep safe messages without retries or provider details", async () => {
+  for (const [status, expected] of [
+    [409, /busy or no longer active/],
+    [503, /previous operation may have succeeded/],
+  ]) {
+    let calls = 0;
+    const api = createUploadApi(
+      API,
+      async () => {
+        calls++;
+        return response(status, {
+          message: "private SQL https://secret.invalid",
+        });
+      },
+      async () => "session-cookie",
+    );
+    await assert.rejects(
+      api.complete(session, [], new AbortController().signal),
+      (error) => {
+        assert.match(error.message, expected);
+        assert.doesNotMatch(error.message, /private|secret/);
+        return true;
+      },
+    );
+    assert.equal(calls, 1);
+  }
+});
+
+test("control timeout allows the TS server budget instead of stopping after 30 seconds", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let requestSignal;
+  const api = createUploadApi(
+    API,
+    async (_url, init) => {
+      requestSignal = init.signal;
+      return new Promise((_resolve, reject) => {
+        requestSignal.addEventListener(
+          "abort",
+          () => reject(new Error("secret signed URL")),
+          { once: true },
+        );
+      });
+    },
+    async () => "session-cookie",
+  );
+  const rejected = assert.rejects(
+    api.complete(session, [], new AbortController().signal),
+    /Request failed or timed out/,
+  );
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.ok(requestSignal);
+  t.mock.timers.tick(30_000);
+  assert.equal(requestSignal.aborted, false);
+  t.mock.timers.tick(95_000);
+  await rejected;
+  assert.equal(requestSignal.aborted, true);
 });

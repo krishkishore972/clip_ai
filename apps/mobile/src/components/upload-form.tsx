@@ -16,6 +16,7 @@ import {
   uploadVideo,
   type UploadProgress,
 } from "@/lib/uploads/upload-video";
+import type { ClipPreferences } from "@/lib/api/generated";
 
 const sizeLabel = (bytes: number) => `${(bytes / 1024 / 1024).toFixed(1)} MiB`;
 const statusLabels = {
@@ -82,6 +83,23 @@ export function UploadForm() {
 
   async function start() {
     if (locked.current || !selected) return;
+    let clipPreferences: ClipPreferences;
+    try {
+      clipPreferences = clipPreferencesFromInput(
+        clipCount,
+        minimumSeconds,
+        maximumSeconds,
+      );
+    } catch (error) {
+      // Invalid form input is expected, not a failed upload or native exception.
+      setProgress(null);
+      setMessage(
+        error instanceof Error
+          ? error.message
+          : "Choose valid clip preferences.",
+      );
+      return;
+    }
     locked.current = true;
     const active = new AbortController();
     controller.current = active;
@@ -89,11 +107,6 @@ export function UploadForm() {
     setMessage("");
     setProgress(null);
     try {
-      const clipPreferences = clipPreferencesFromInput(
-        clipCount,
-        minimumSeconds,
-        maximumSeconds,
-      );
       // The usual cause of "Request failed or timed out" is this URL not being
       // reachable from the phone (localhost, wrong LAN IP, API not running).
       console.warn(

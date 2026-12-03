@@ -1,4 +1,4 @@
-import type { MediaPreparationStatus } from "../api/generated";
+import type { MediaPreparationStatus } from "../api/generated-legacy";
 
 export function preparationCopy(value: MediaPreparationStatus | null) {
   switch (value?.status) {
