@@ -53,6 +53,7 @@ const definitions = [
   { name: "api", args: ["watch", "src/index.ts"] },
   { name: "dispatcher", args: ["src/dispatcher.ts"] },
   { name: "worker", args: ["src/worker.ts"] },
+  { name: "transcription-worker", args: ["src/transcription-worker.ts"] },
 ];
 
 const children = new Map();

@@ -11,7 +11,7 @@ export const mediaJobSchema = z.strictObject({
   assetId: z.string().regex(/^[a-f0-9]{32}$/),
 });
 export type MediaJobData = z.infer<typeof mediaJobSchema>;
-export type MediaQueue = Queue<MediaJobData, void, typeof MEDIA_JOB_NAME>;
+export type MediaQueue = Queue<MediaJobData, void, string>;
 
 export function mediaQueueOptions(
   config: RedisConfig,

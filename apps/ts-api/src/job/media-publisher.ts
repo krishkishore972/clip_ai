@@ -27,6 +27,7 @@ export class BullMediaPublisher implements MediaPublisher {
 
   constructor(
     private readonly factory: () => MediaQueue = () => createMediaQueue(),
+    private readonly jobName: string = MEDIA_JOB_NAME,
   ) {}
 
   async publish(eventId: string, data: MediaJobData): Promise<void> {
@@ -38,7 +39,7 @@ export class BullMediaPublisher implements MediaPublisher {
       const publish = async () => {
         await queue.waitUntilReady();
         const jobId = outboxJobId(eventId);
-        await queue.add(MEDIA_JOB_NAME, parsed.data, {
+        await queue.add(this.jobName, parsed.data, {
           jobId,
           removeOnComplete: false,
           removeOnFail: false,
@@ -52,7 +53,7 @@ export class BullMediaPublisher implements MediaPublisher {
         const stored = await queue.getJob(jobId);
         const payload = mediaJobSchema.safeParse(stored?.data);
         if (
-          stored?.name !== MEDIA_JOB_NAME ||
+          stored?.name !== this.jobName ||
           !payload.success ||
           payload.data.assetId !== parsed.data.assetId
         )

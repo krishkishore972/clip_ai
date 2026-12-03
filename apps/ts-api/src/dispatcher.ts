@@ -5,11 +5,19 @@ import { getPrismaClient } from "./lib/prisma.js";
 import { OutboxDispatcher } from "./job/dispatcher.js";
 import { runDispatcherLoop } from "./job/dispatcher-loop.js";
 import { BullMediaPublisher } from "./job/media-publisher.js";
+import {
+  createTranscriptQueue,
+  TRANSCRIPT_JOB,
+} from "./transcription/queue.js";
 
 async function main() {
   const config = loadRedisConfig(process.env);
   const database = getPrismaClient();
   const publisher = new BullMediaPublisher(() => createMediaQueue(config));
+  const transcripts = new BullMediaPublisher(
+    createTranscriptQueue,
+    TRANSCRIPT_JOB,
+  );
   const controller = new AbortController();
   const stop = () => controller.abort();
   process.once("SIGINT", stop);
@@ -18,16 +26,32 @@ async function main() {
     "Outbox dispatcher started; media worker is a separate process.",
   );
   try {
-    await runDispatcherLoop(
-      new OutboxDispatcher(database, publisher),
-      controller.signal,
-      (code) =>
-        console.info(JSON.stringify({ component: "outbox-dispatcher", code })),
-    );
+    await Promise.all([
+      runDispatcherLoop(
+        new OutboxDispatcher(database, publisher),
+        controller.signal,
+        (code) =>
+          console.info(
+            JSON.stringify({ component: "outbox-dispatcher", code }),
+          ),
+      ),
+      runDispatcherLoop(
+        new OutboxDispatcher(database, transcripts, {
+          taskType: "media:transcribe-file",
+          queueName: "transcription",
+        }),
+        controller.signal,
+        (code) =>
+          console.info(
+            JSON.stringify({ component: "transcript-dispatcher", code }),
+          ),
+      ),
+    ]);
   } finally {
     process.removeListener("SIGINT", stop);
     process.removeListener("SIGTERM", stop);
     await publisher.close();
+    await transcripts.close();
     await database.$disconnect();
   }
 }

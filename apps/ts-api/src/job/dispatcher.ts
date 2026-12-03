@@ -20,6 +20,10 @@ export class OutboxDispatcher {
   constructor(
     private readonly database: Pick<PrismaClient, "$transaction">,
     private readonly publisher: MediaPublisher,
+    private readonly route = {
+      taskType: "media:validate",
+      queueName: "validation",
+    },
   ) {}
 
   async dispatchOne(): Promise<DispatchResult> {
@@ -37,8 +41,8 @@ export class OutboxDispatcher {
             FROM outbox_events
             WHERE dispatched_at IS NULL
               AND next_attempt_at <= clock_timestamp()
-              AND task_type = 'media:validate'
-              AND queue_name = 'validation'
+              AND task_type = ${this.route.taskType}
+              AND queue_name = ${this.route.queueName}
             ORDER BY next_attempt_at, created_at, id
             LIMIT 1
             FOR UPDATE SKIP LOCKED

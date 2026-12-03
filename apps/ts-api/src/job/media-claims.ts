@@ -492,6 +492,43 @@ export class MediaClaimStore {
         AND lease_until > clock_timestamp()
     `);
     requireOne(preparation);
+    await tx.$executeRaw`
+      INSERT INTO media_transcript_files (
+        asset_id,
+        requested_language,
+        storage_bucket,
+        audio_key,
+        audio_sha256,
+        audio_size_bytes,
+        audio_start_ms,
+        source_duration_ms
+      )
+      VALUES (
+        ${claimed.assetId},
+        'multi',
+        ${outcome.artifact.bucket},
+        ${outcome.artifact.key},
+        ${outcome.artifact.sha256},
+        ${outcome.artifact.sizeBytes},
+        ${outcome.artifact.audioStartMs},
+        ${outcome.metadata.durationMs}
+      )
+      ON CONFLICT (asset_id) DO NOTHING
+    `;
+    await tx.$executeRaw`
+      INSERT INTO outbox_events (
+        id, asset_id, task_type, queue_name, payload, dedupe_key
+      )
+      VALUES (
+        ${randomBytes(16).toString("hex")},
+        ${claimed.assetId},
+        'media:transcribe-file',
+        'transcription',
+        jsonb_build_object('assetId', ${claimed.assetId}::text),
+        ${`transcription:${claimed.assetId}:initial`}
+      )
+      ON CONFLICT (dedupe_key) DO NOTHING
+    `;
   }
 
   private async saveRejected(

@@ -69,6 +69,7 @@ async function asset(
 
 async function cleanup(db: PrismaClient, assetId: string) {
   await db.outbox_events.deleteMany({ where: { asset_id: assetId } });
+  await db.media_transcript_files.deleteMany({ where: { asset_id: assetId } });
   await db.media_preparations.deleteMany({ where: { asset_id: assetId } });
   await db.media_assets.deleteMany({ where: { id: assetId } });
 }

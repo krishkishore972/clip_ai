@@ -19,6 +19,9 @@ import { S3AudioUploader } from "../../src/media/audio-upload.js";
 import { S3SourceDownloader } from "../../src/media/download.js";
 import { extractLocalAudio } from "../../src/media/extract-audio.js";
 import { probeLocalMedia } from "../../src/media/probe.js";
+import { TranscriptStore } from "../../src/transcription/store.js";
+import { TranscriptProcessor } from "../../src/transcription/processor.js";
+import { createTranscriptUploader } from "../../src/transcription/artifact.js";
 
 const run = promisify(execFile);
 const bucket = "processing-bucket";
@@ -33,20 +36,24 @@ function fakeS3(source: Buffer, objects: Map<string, Stored>) {
   return {
     async send(command: unknown) {
       if (command instanceof GetObjectCommand) {
+        const bytes = objects.get(command.input.Key!)?.bytes ?? source;
         return {
-          Body: Readable.from([source]),
-          ContentLength: source.length,
+          Body: Readable.from([bytes]),
+          ContentLength: bytes.length,
           ContentRange: undefined,
           $metadata: { httpStatusCode: 200 },
         };
       }
       if (command instanceof PutObjectCommand) {
         const input = command.input;
-        if (!(input.Body instanceof Readable)) {
-          throw new Error("Expected a stream body");
-        }
         const chunks: Buffer[] = [];
-        for await (const chunk of input.Body) chunks.push(Buffer.from(chunk));
+        if (Buffer.isBuffer(input.Body)) {
+          chunks.push(input.Body);
+        } else if (input.Body instanceof Readable) {
+          for await (const chunk of input.Body) chunks.push(Buffer.from(chunk));
+        } else {
+          throw new Error("Expected a stream or bounded buffer body");
+        }
         objects.set(input.Key!, {
           bytes: Buffer.concat(chunks),
           contentType: input.ContentType,
@@ -176,6 +183,19 @@ export async function testMediaProcessing(t: TestContext, db: PrismaClient) {
         assert.ok(preparation.prepared_at);
         assert.equal(preparation.claim_token, null);
         assert.equal(preparation.output_id, null);
+        const transcript = await db.media_transcript_files.findUniqueOrThrow({
+          where: { asset_id: assetId },
+        });
+        assert.equal(transcript.status, "pending");
+        assert.equal(transcript.audio_sha256, preparation.audio_sha256);
+        assert.equal(transcript.audio_key, preparation.audio_key);
+        assert.equal(transcript.requested_language, "multi");
+        assert.equal(
+          await db.outbox_events.count({
+            where: { asset_id: assetId, task_type: "media:transcribe-file" },
+          }),
+          1,
+        );
 
         const stored = objects.get(preparation.audio_key!);
         assert.ok(stored);
@@ -185,10 +205,63 @@ export async function testMediaProcessing(t: TestContext, db: PrismaClient) {
         assert.equal(stored.contentType, "audio/wav");
         assert.equal(stored.metadata?.sha256, preparation.audio_sha256);
 
+        let providerCalls = 0;
+        const transcription = new TranscriptProcessor({
+          store: new TranscriptStore(db),
+          downloader: new S3SourceDownloader(client, {
+            bucket,
+            tempRoot,
+            timeoutMs: 10_000,
+          }),
+          transcribe: async () => {
+            providerCalls++;
+            return {
+              metadata: { duration: 0.5, channels: 1 },
+              results: {
+                channels: [
+                  {
+                    alternatives: [
+                      {
+                        transcript: "Test.",
+                        words: [
+                          {
+                            word: "test",
+                            punctuated_word: "Test.",
+                            start: 0,
+                            end: 0.2,
+                            confidence: 0.95,
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+            };
+          },
+          upload: createTranscriptUploader(client, bucket),
+          report: () => {},
+        });
+        await transcription.process({ assetId });
+        await transcription.process({ assetId });
+        assert.equal(providerCalls, 1);
+        const finished = await db.media_transcript_files.findUniqueOrThrow({
+          where: { asset_id: assetId },
+        });
+        assert.equal(finished.status, "ready");
+        assert.equal(finished.word_count, 1);
+        const json = objects.get(finished.transcript_key!)!;
+        assert.equal(json.contentType, "application/json");
+        assert.equal(json.metadata?.sha256, finished.transcript_sha256);
+        assert.equal(json.bytes.length, Number(finished.transcript_size_bytes));
+
         assert.deepEqual(await readFile(sourcePath), sourceBytes);
         assert.deepEqual(await readdir(tempRoot), []);
       } finally {
         await db.outbox_events.deleteMany({ where: { asset_id: assetId } });
+        await db.media_transcript_files.deleteMany({
+          where: { asset_id: assetId },
+        });
         await db.media_preparations.deleteMany({
           where: { asset_id: assetId },
         });
