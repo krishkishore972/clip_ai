@@ -7,6 +7,7 @@ import { Pool, type PoolClient } from "pg";
 import { z } from "zod";
 import { testUploadClaims } from "./helpers/upload-claims.js";
 import { testUploadWorkflow } from "./helpers/upload-workflow.js";
+import { testDispatcher } from "./helpers/dispatcher.js";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "../src/generated/prisma/client.js";
 import {
@@ -157,6 +158,7 @@ test(
             log: [],
           });
           try {
+            await testDispatcher(storeTest, prismaClient);
             const store = new UploadSessionStore(prismaClient);
             const plan = {
               id: "b".repeat(32),

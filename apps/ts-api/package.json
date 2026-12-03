@@ -4,6 +4,8 @@
   "description": "",
   "main": "index.js",
   "scripts": {
+    "dispatcher": "tsx src/dispatcher.ts",
+    "dispatcher:start": "node dist/dispatcher.js",
     "gen:openapi": "tsx scripts/generate-openapi.ts",
     "gen:prisma": "prisma generate --schema prisma/schema.prisma",
     "test": "tsx --test tests/*.test.ts",

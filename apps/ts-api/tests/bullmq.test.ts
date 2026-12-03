@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
+import { BullMediaPublisher, outboxJobId } from "../src/job/media-publisher.js";
 import { loadRedisConfig } from "../src/config/redis.js";
 import {
   closeMediaQueue,
@@ -93,11 +94,35 @@ test(
       assert.deepEqual(stored.data, data);
       assert.equal(await stored.getState(), "waiting");
       assert.equal(await queue.getWaitingCount(), 1);
+      const publisher = new BullMediaPublisher(() => queue);
+      const eventId = randomUUID();
+      await publisher.publish(eventId, data);
+      await publisher.publish(eventId, data);
+      const dispatched = await queue.getJob(outboxJobId(eventId));
+      assert.ok(dispatched);
+      assert.equal(dispatched.opts.removeOnComplete, false);
+      assert.equal(dispatched.opts.removeOnFail, false);
+      assert.equal(await queue.getWaitingCount(), 2);
+      // Existing job IDs with different payloads must not acknowledge delivery.
+      await assert.rejects(
+        publisher.publish(eventId, { assetId: "b".repeat(32) }),
+        { message: "Media queue publish could not be confirmed." },
+      );
+      // Failure closed this producer; use a fresh client to clean isolated keys.
     } finally {
       // Only our random test namespace, never FLUSHDB or a real media queue.
       assert.ok(prefix.startsWith("video-ai-ts-test-"));
       try {
-        await queue.obliterate();
+        const cleanup = createMediaQueue(
+          loadRedisConfig({ REDIS_URL: integrationUrl }),
+          prefix,
+        );
+        try {
+          await cleanup.waitUntilReady();
+          await cleanup.obliterate();
+        } finally {
+          await cleanup.close();
+        }
       } finally {
         await queue.close();
       }
