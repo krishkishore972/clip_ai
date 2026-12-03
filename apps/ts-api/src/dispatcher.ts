@@ -9,6 +9,7 @@ import {
   createTranscriptQueue,
   TRANSCRIPT_JOB,
 } from "./transcription/queue.js";
+import { createCurationQueue, CURATION_JOB } from "./curation/queue.js";
 
 async function main() {
   const config = loadRedisConfig(process.env);
@@ -18,13 +19,15 @@ async function main() {
     createTranscriptQueue,
     TRANSCRIPT_JOB,
   );
+  const curation = new BullMediaPublisher(
+    () => createCurationQueue(config),
+    CURATION_JOB,
+  );
   const controller = new AbortController();
   const stop = () => controller.abort();
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
-  console.info(
-    "Outbox dispatcher started; media worker is a separate process.",
-  );
+  console.info("Outbox dispatcher started; workers run as separate processes.");
   try {
     await Promise.all([
       runDispatcherLoop(
@@ -46,12 +49,24 @@ async function main() {
             JSON.stringify({ component: "transcript-dispatcher", code }),
           ),
       ),
+      runDispatcherLoop(
+        new OutboxDispatcher(database, curation, {
+          taskType: "media:curate",
+          queueName: "curation",
+        }),
+        controller.signal,
+        (code) =>
+          console.info(
+            JSON.stringify({ component: "curation-dispatcher", code }),
+          ),
+      ),
     ]);
   } finally {
     process.removeListener("SIGINT", stop);
     process.removeListener("SIGTERM", stop);
     await publisher.close();
     await transcripts.close();
+    await curation.close();
     await database.$disconnect();
   }
 }

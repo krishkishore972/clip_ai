@@ -10,6 +10,8 @@
     "worker:start": "node dist/worker.js",
     "worker:transcription": "tsx src/transcription-worker.ts",
     "worker:transcription:start": "node dist/transcription-worker.js",
+    "worker:curation": "tsx src/curation-worker.ts",
+    "worker:curation:start": "node dist/curation-worker.js",
     "gen:openapi": "tsx scripts/generate-openapi.ts",
     "gen:prisma": "prisma generate --schema prisma/schema.prisma",
     "test": "tsx --test tests/*.test.ts",

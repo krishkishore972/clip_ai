@@ -3,7 +3,7 @@
   "private": true,
   "scripts": {
     "build": "turbo run build",
-    "dev": "turbo run dev --env-mode=loose --filter=ts-api --filter=web",
+    "dev": "turbo run dev --env-mode=loose --filter=ts-api --filter=llm --filter=web",
     "dev:ts-api": "turbo run dev --env-mode=loose --filter=ts-api",
     "dev:all": "bash ./scripts/dev-all.sh",
     "lint": "turbo run lint",

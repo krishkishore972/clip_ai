@@ -11,6 +11,7 @@ import { testDispatcher } from "./helpers/dispatcher.js";
 import { testMediaClaims } from "./helpers/media-claims.js";
 import { testMediaProcessing } from "./helpers/media-processing.js";
 import { testTranscription } from "./helpers/transcription.js";
+import { testCuration } from "./helpers/curation.js";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "../src/generated/prisma/client.js";
 import {
@@ -276,6 +277,7 @@ test(
             await testMediaClaims(storeTest, prismaClient);
             await testMediaProcessing(storeTest, prismaClient);
             await testTranscription(storeTest, prismaClient);
+            await testCuration(storeTest, prismaClient);
           } finally {
             await prismaClient.$disconnect();
           }

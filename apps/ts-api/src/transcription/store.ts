@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { Prisma, type PrismaClient } from "../generated/prisma/client.js";
 import { mediaJobSchema } from "../lib/bullmq.js";
 import { transcriptInputSchema, type TranscriptInput } from "./contracts.js";
+import { enqueueCuration } from "../curation/handoff.js";
 
 export interface TranscriptClaim extends TranscriptInput {
   token: string;
@@ -162,6 +163,8 @@ export class TranscriptStore {
             await this.event(tx, claim.assetId, `retry:${claim.token}`, 60);
         }
         if (count !== 1) throw new Error("Transcription claim is stale");
+        if (outcome.kind === "ready")
+          await enqueueCuration(tx, claim, outcome.artifact);
       },
       { timeout: 10_000, maxWait: 5000 },
     );

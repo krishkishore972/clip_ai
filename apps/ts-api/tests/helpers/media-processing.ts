@@ -22,6 +22,8 @@ import { probeLocalMedia } from "../../src/media/probe.js";
 import { TranscriptStore } from "../../src/transcription/store.js";
 import { TranscriptProcessor } from "../../src/transcription/processor.js";
 import { createTranscriptUploader } from "../../src/transcription/artifact.js";
+import { CurationStore } from "../../src/curation/store.js";
+import { CurationProcessor } from "../../src/curation/processor.js";
 
 const run = promisify(execFile);
 const bucket = "processing-bucket";
@@ -121,6 +123,15 @@ export async function testMediaProcessing(t: TestContext, db: PrismaClient) {
             storage_key: `processing/${assetId}.mov`,
             declared_content_type: "video/quicktime",
             size_bytes: BigInt(sourceInfo.size),
+          },
+        });
+        await db.media_curation_jobs.create({
+          data: {
+            asset_id: assetId,
+            candidate_count: 1,
+            min_duration_ms: 100n,
+            max_duration_ms: 500n,
+            prompt_version: "v2",
           },
         });
 
@@ -255,9 +266,59 @@ export async function testMediaProcessing(t: TestContext, db: PrismaClient) {
         assert.equal(json.metadata?.sha256, finished.transcript_sha256);
         assert.equal(json.bytes.length, Number(finished.transcript_size_bytes));
 
+        let curationCalls = 0;
+        const curation = new CurationProcessor({
+          store: new CurationStore(db),
+          downloader: new S3SourceDownloader(client, {
+            bucket,
+            tempRoot,
+            timeoutMs: 10_000,
+          }),
+          curate: async (request) => {
+            curationCalls++;
+            assert.equal(request.words[0]?.startMs, 0);
+            assert.equal(request.constraints.candidateCount, 1);
+            return {
+              candidates: [
+                {
+                  startWordIndex: 0,
+                  endWordIndexExclusive: 1,
+                  title: "Title",
+                  hook: "Hook",
+                  reason: "Reason",
+                },
+              ],
+            };
+          },
+          report: () => {},
+        });
+        await curation.process({ assetId });
+        await curation.process({ assetId });
+        assert.equal(curationCalls, 1);
+        const candidates = await db.media_curation_candidates.findMany({
+          where: { asset_id: assetId },
+        });
+        assert.equal(candidates.length, 1);
+        assert.equal(candidates[0]?.start_ms, 0n);
+        assert.equal(candidates[0]?.end_ms, 200n);
+        assert.equal(
+          (
+            await db.media_curation_jobs.findUniqueOrThrow({
+              where: { asset_id: assetId },
+            })
+          ).status,
+          "ready",
+        );
+
         assert.deepEqual(await readFile(sourcePath), sourceBytes);
         assert.deepEqual(await readdir(tempRoot), []);
       } finally {
+        await db.media_curation_candidates.deleteMany({
+          where: { asset_id: assetId },
+        });
+        await db.media_curation_jobs.deleteMany({
+          where: { asset_id: assetId },
+        });
         await db.outbox_events.deleteMany({ where: { asset_id: assetId } });
         await db.media_transcript_files.deleteMany({
           where: { asset_id: assetId },

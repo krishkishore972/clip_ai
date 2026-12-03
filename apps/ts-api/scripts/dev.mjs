@@ -47,13 +47,14 @@ if (!configuredTemp) {
 
 // The API is watched. The dispatcher and worker run once so an edit cannot
 // kill an attempt mid-download or mid-extraction; restart dev after changing
-// job code. All three are single processes on purpose: the worker must keep
+// job code. All workers are single processes on purpose: each must keep
 // concurrency one.
 const definitions = [
   { name: "api", args: ["watch", "src/index.ts"] },
   { name: "dispatcher", args: ["src/dispatcher.ts"] },
   { name: "worker", args: ["src/worker.ts"] },
   { name: "transcription-worker", args: ["src/transcription-worker.ts"] },
+  { name: "curation-worker", args: ["src/curation-worker.ts"] },
 ];
 
 const children = new Map();
