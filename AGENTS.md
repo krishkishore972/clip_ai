@@ -13,6 +13,18 @@ This block is written and re-added by `turbo` before repository-scoped commands 
 
 Operating guide for AI agents working in this repository.
 
+**[V, active-stack update 2026-12-04]** The active backend is
+`apps/ts-api` (Express/Prisma/Better Auth/BullMQ); `apps/llm` owns internal
+curation/ranking. Public contracts live in `apps/ts-api/openapi/openapi.json`;
+LLM contracts live in `apps/llm/openapi/{curation,ranking}.json`. Generate from
+the owning service, never the archived Go contract. The Go pnpm/Turbo adapter,
+root `dev:all` command and legacy launcher are retired. `apps/api` source,
+environment files and historical migration files remain untouched as an archive;
+do not delete them without an explicit request. This supersedes older active
+Go/Clerk/Asynq inventory, command and contract-owner guidance below. Preserve
+historical evidence and all safety rules. Root `pnpm dev` runs the TypeScript
+stack plus LLM/web; it does not start PostgreSQL, Redis or Expo.
+
 Read this file, then `docs/implementation/roadmap.md`, before touching code.
 
 ---

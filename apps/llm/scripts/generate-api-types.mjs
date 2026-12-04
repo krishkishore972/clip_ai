@@ -1,12 +1,11 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 
 // Match the repository's lightweight generator convention. This generator only
 // consumes the inline internal endpoint; it does not change mobile contracts.
 const contract = JSON.parse(
-  readFileSync(
-    new URL("../../api/openapi/openapi.yaml", import.meta.url),
-    "utf8",
-  ),
+  readFileSync(new URL("../openapi/curation.json", import.meta.url), "utf8"),
 );
 const operation = contract.paths["/internal/curate"].post;
 const request = operation.requestBody.content["application/json"].schema;
@@ -34,12 +33,17 @@ function typeFor(schema) {
   }
 }
 
-const output =
-  "// Generated from apps/api/openapi/openapi.yaml. Do not edit.\n" +
+const source =
+  "// Generated from apps/llm/openapi/curation.json. Do not edit.\n" +
   "// Regenerate: pnpm --filter llm gen:api\n\n" +
   `export type CurationRequestDTO = ${typeFor(request)};\n\n` +
   `export type CurationResponseDTO = ${typeFor(response)};\n`;
 const target = new URL("../src/generated/curation.ts", import.meta.url);
+const output = execFileSync(
+  "pnpm",
+  ["exec", "prettier", "--stdin-filepath", fileURLToPath(target)],
+  { input: source, encoding: "utf8" },
+);
 if (process.argv.includes("--check")) {
   if (readFileSync(target, "utf8") !== output) {
     throw new Error("LLM API types are stale; run pnpm --filter llm gen:api");

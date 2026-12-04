@@ -32,7 +32,7 @@ export function createCurationSchemas(input: CurationLimits) {
         (text) => Buffer.byteLength(text, "utf8") <= limits.maxWordBytes,
         { message: "Word exceeds the UTF-8 byte limit" },
       ),
-      // Go has already applied the prepared-audio offset. Do not apply it again.
+      // The API has already applied the audio offset. Do not apply it again.
       startMs: z.number().int(),
       endMs: z.number().int(),
     })
@@ -111,7 +111,7 @@ export function createCurationSchemas(input: CurationLimits) {
     })
     .strict();
 
-  // Candidate overlap is allowed. Go must validate the response against the
+  // Candidate overlap is allowed. The API must validate the response against the
   // request's transcript, requested count, duration limits and source bounds.
   return { requestSchema, responseSchema };
 }

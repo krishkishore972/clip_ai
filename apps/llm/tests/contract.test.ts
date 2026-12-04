@@ -24,13 +24,10 @@ function compare(contractValue: unknown, runtimeValue: unknown): void {
   const contract = schemaNode.parse(contractValue);
   const runtime = schemaNode.parse(runtimeValue);
   assert.equal(contract.type, runtime.type);
-  // Zod emits exclusiveMinimum: 0 for positive integers, equivalent to
-  // OpenAPI's inclusive minimum: 1.
-  if (
-    runtime.type === "integer" &&
-    typeof runtime.exclusiveMinimum === "number"
-  ) {
-    runtime.minimum = Math.floor(runtime.exclusiveMinimum) + 1;
+  // Normalize equivalent positive-integer representations on both sides.
+  for (const value of [contract, runtime]) {
+    if (value.type === "integer" && typeof value.exclusiveMinimum === "number")
+      value.minimum = Math.floor(value.exclusiveMinimum) + 1;
   }
   for (const key of [
     "minimum",
@@ -39,6 +36,7 @@ function compare(contractValue: unknown, runtimeValue: unknown): void {
     "maxItems",
     "pattern",
     "additionalProperties",
+    "maxLength",
   ]) {
     assert.deepEqual(contract[key], runtime[key], `schema drift: ${key}`);
   }
@@ -67,7 +65,7 @@ function compare(contractValue: unknown, runtimeValue: unknown): void {
 test("internal OpenAPI security/server and representable Zod constraints agree", async () => {
   const raw: unknown = JSON.parse(
     await readFile(
-      new URL("../../api/openapi/openapi.yaml", import.meta.url),
+      new URL("../openapi/curation.json", import.meta.url),
       "utf8",
     ),
   );

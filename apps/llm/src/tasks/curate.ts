@@ -223,7 +223,7 @@ export async function createCurator(
       }
     }
 
-    // These checks are defense in depth; Go remains authoritative.
+    // These checks are defense in depth; the API remains authoritative.
     return response.data;
   }
 

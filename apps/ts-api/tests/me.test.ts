@@ -131,10 +131,7 @@ test("health stays public and unknown routes do not read sessions", async () => 
 
 test("GET /me matches the OpenAPI contract", async () => {
   const contract: unknown = JSON.parse(
-    await readFile(
-      new URL("../../api/openapi/openapi.yaml", import.meta.url),
-      "utf8",
-    ),
+    await readFile(new URL("../openapi/openapi.json", import.meta.url), "utf8"),
   );
 
   z.object({

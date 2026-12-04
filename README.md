@@ -1,208 +1,142 @@
 # Chorus Clip
 
-A mobile-first video application with a Go API and a private upload, validation and media-preparation pipeline. This repository also retains a separate Next.js web starter; it is not the native mobile application.
+A mobile-first video application with a TypeScript API, private uploads,
+transcription and AI clip selection. The Next.js web starter remains separate.
 
-**Last reviewed:** 2026-11-23. **Evidence:** [V] verified from source, automated checks, the configured development database and the developer's real-device logs/UI confirmation; [U] explicitly unverified behavior. These tags describe the evidence, not a production-readiness guarantee.
+**Last reviewed:** 2026-12-04. **Evidence:** [V] source/tests or explicitly
+identified user confirmation; [U] unverified. This is not a production-readiness
+claim.
+
+## Active services
+
+| Location                    | Purpose                                                                       |
+| --------------------------- | ----------------------------------------------------------------------------- |
+| [apps/ts-api](apps/ts-api/) | Express, Better Auth, Prisma/PostgreSQL, outbox dispatcher and BullMQ workers |
+| [apps/llm](apps/llm/)       | Internal Groq curation and ranking service                                    |
+| [apps/mobile](apps/mobile/) | Expo/React Native client; [mobile guide](apps/mobile/README.md)               |
+| [apps/web](apps/web/)       | Retained Next.js starter, not yet a product editor                            |
+| [packages](packages/)       | Shared UI and tooling                                                         |
+
+[V] The Go implementation remains in `apps/api` for reference only. It is no
+longer a pnpm/Turbo workspace and no active TypeScript contract generator or
+test depends on it. Its [archived README](apps/api/README.md) is historical.
+The legacy `dev:all` command and `scripts/dev-all.sh` launcher are retired.
 
 ## Current scope
 
-[V] Implemented:
+[V] Better Auth and direct user ownership, bounded foreground multipart uploads
+with progress/cancellation, validation/audio preparation, private Deepgram
+transcript JSON, and automatic curation are implemented. Uploads intentionally
+have no automatic retry, background transfer or resume.
 
-- Clerk sign-in and direct user ownership of media assets; no product workspaces or teams.
-- Branded native Home, Upload and Account screens.
-- Private multipart S3 uploads with progress and best-effort cancellation. Automatic upload retries, background transfer and resume are intentionally excluded.
-- Atomic PostgreSQL asset/outbox persistence, a separate row-lock-based dispatcher and Redis/Asynq processing.
-- A validation worker that downloads the original to private temporary storage, probes it with `go-ffprobe`/FFprobe and leaves the S3 original unchanged.
-- Owner-only `GET /media/{assetId}/status` and foreground/focus-aware mobile status polling.
-- Opt-in automatic preparation after successful validation: the combined media worker validates and extracts a 16 kHz mono PCM WAV derivative for ASR from one bounded download, with independent durable state, queue and a two-attempt budget. Originals remain unchanged.
-- Validation-ready and preparation-ready are checked separately; preparation does not expose media playback or storage URLs.
+[V] Curation uses bounded overlapping chunks, global word indexes and
+deduplicated/ranked clip selections. It stores ranges, not rendered video.
+Tests cover the integration with mocked providers. The user confirmed live
+audio extraction and transcript storage; [U] live chunked selection quality and
+complete crash/network recovery remain unverified.
 
-[V, 2026-11-23] In the configured development database, migration 00006 is applied and preparation is enabled locally. Two owned uploads have a ready, checksum-verified WAV derivative; one earlier upload exhausted both attempts and failed with `TEMP_STORAGE_UNAVAILABLE` (the worker could not create its temporary attempt directory at the time), not a codec rejection. Both ready derivatives recorded `audio_start_ms = 0`, so a nonzero signed source origin has not yet been exercised with real data. A real-device upload reached `ready` on its first attempt; at that time the mobile client displayed **Validation passed — 1 / 4**. The status response now supplies `maxAttempts`, and the card renders `attempts / maxAttempts` (currently 2). Backend race/integration checks, vet/build, mobile type-check/lint and offline tests passed during the implementation work.
+[U] Persistent media browsing, private playback, candidate UI, editing, captions,
+rendering and secure export downloads remain future work.
 
-[U] Live rejection, worker-crash recovery and nonzero-origin mapping checks remain deferred/unverified. The status response now includes `maxAttempts` (currently 2) and the mobile card renders `attempts / maxAttempts`; the `attempts` field keeps a 0–4 ceiling only for historical rows. Persistent media browsing, projects, transcription, AI clip suggestions, editing, captions, rendering and secure export downloads remain unimplemented. Deepgram is the selected transcription provider (2026-11-23), but no transcription integration, `apps/llm` service or provider call exists.
+## Backend setup
 
-### Validation policy
-
-[V] Current limits are 2 GB, two hours, up to 4K including portrait, required audio and explicit container/codec allowlists. One combined worker handles one task at a time. Download timeout is 15 minutes, probe timeout one minute and the combined validation/preparation task budget is 90 minutes. The combined worker allows two durable attempts total (one retry) because `job.ProcessAttempts` derives from `preparation.MaxAttempts`; permanent rejection does not retry. The `attempts` field retains a 0–4 ceiling for historical rows, while the status response exposes `maxAttempts` (currently 2) as the live budget; the mobile card uses it instead of hardcoding a denominator. These worker retries are separate from the intentionally absent mobile upload retries.
-
-## Repository layout
-
-| Location                                                | Purpose                                                                               |
-| ------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| [Mobile](apps/mobile/)                                  | Expo SDK 58 / React Native client; see its [setup guide](apps/mobile/README.md).      |
-| [API](apps/api/)                                        | Go HTTP server, validation worker, dispatcher and migration CLI.                      |
-| [Web](apps/web/)                                        | Retained Next.js starter on port 3000; not yet a product editor.                      |
-| [Shared UI](packages/ui/)                               | Web React components; the web starter currently uses its Button.                      |
-| [ESLint configuration](packages/eslint-config/)         | Shared web/library lint configuration.                                                |
-| [TypeScript configuration](packages/typescript-config/) | Shared TypeScript presets.                                                            |
-| [OpenAPI](apps/api/openapi/openapi.yaml)                | API contract; generates the [mobile API types](apps/mobile/src/lib/api/generated.ts). |
-| [Repository guidance](AGENTS.md)                        | Contribution rules, implementation history and safety constraints.                    |
-
-Product/architecture notes also exist locally under the Git-ignored documentation directory. They are not an additional Next.js application or guaranteed to be present in a fresh clone.
-
-## Prerequisites
-
-- Node.js 24+ and pnpm 11.25.0, as declared by this workspace. Use pnpm only.
-- Go 1.27.1 and FFprobe on the worker's `PATH`.
-- PostgreSQL, Redis and a private S3 bucket for the upload/validation workflow.
-- Clerk backend configuration and a mobile publishable key from the same application.
-- An Expo Go client compatible with SDK 58, or an appropriate native development build.
-
-Install JavaScript dependencies from the repository root:
+Requirements: Node.js 24+, pnpm 11.25.0, PostgreSQL, Redis, private S3 storage,
+and FFmpeg/FFprobe for media workers. Go is not needed for the active stack.
 
 ```bash
 pnpm install --frozen-lockfile
 ```
 
-## Backend setup
+Configure the ignored local environment files in `apps/ts-api` and `apps/llm`.
+The [API example](apps/ts-api/.env.example) is partial: do not overwrite an
+existing environment file with it. Keep database/auth/storage/provider secrets
+server-side. Configure the same `CURATION_SERVICE_TOKEN` in both services;
+the Groq credential belongs only to the LLM service.
 
-From the repository root:
-
-```bash
-cd apps/api
-make env
-```
-
-The [Makefile](apps/api/Makefile) creates a local environment file only if it is missing or empty, then loads it for its targets. Configure it using the [API environment example](apps/api/.env.example):
-
-- Keep `API_ENV=development` and use `API_ADDR=:8080` for LAN device access.
-- Set the PostgreSQL connection, Clerk issuer/secret and any applicable audience/authorized-party settings.
-- Configure the AWS region, private bucket and server-side credential chain/profile; refresh SSO credentials if applicable.
-- Keep the upload-signing secret stable while uploads are active.
-- Configure Redis, dispatcher budgets and an absolute private worker temporary directory. Allow at least 2 GB free per worker, with additional headroom.
-
-Keep the S3 bucket private, block public access, grant only required IAM permissions and configure incomplete-multipart-upload cleanup. Do not add an expiration rule that deletes original videos. AWS credentials, database/Redis URLs, Clerk secret keys and upload-signing secrets must never go into the mobile application or source control.
+The API defaults to port 8080 and the LLM service to 8090. Configure a
+device-reachable API URL for mobile. Workers need an absolute private
+`MEDIA_TEMP_DIR`; the development supervisor creates a default directory if
+unset.
 
 ### Migrations
 
-Check the target before changing it:
+Use Prisma, not the historical Go migration CLI:
 
 ```bash
-make migrate-status
+pnpm --filter ts-api exec prisma migrate status --config prisma7.config.ts
 ```
 
-[V] Versions 00001–00005 were applied and verified on the configured development database on 2026-11-19. That does not mean a different database or fresh clone is migrated.
-
-Only after approving the exact target and pending migrations, run:
+Only after approving the target and pending migrations:
 
 ```bash
-make migrate-up
+pnpm --filter ts-api exec prisma migrate deploy --config prisma7.config.ts
 ```
 
-Migrations are explicit, not part of HTTP startup. Applied SQL migrations are immutable. Never run rollback tests against application data; integration tests require a separate disposable test database.
+Applied migrations are immutable. Never use application data for rollback
+tests. Development migration approval does not authorize production changes.
 
-## Run the development processes
-
-Have PostgreSQL and Redis running first. Use separate terminals, each starting in the repository root:
+## Development
 
 ```bash
-# Terminal 1: API (per-command development S3 opt-in)
-cd apps/api
-make run DEV_S3_UPLOAD_ENABLED=true
+# Web + LLM + TypeScript API, dispatcher and workers
+pnpm dev
+
+# TypeScript API/dispatcher/workers only; LLM must run separately
+pnpm dev:ts-api
+pnpm --filter llm dev
 ```
 
-```bash
-# Terminal 2: validation worker
-cd apps/api
-make worker VALIDATION_WORKER_ENABLED=true
-```
+These are live commands: workers can consume existing queued work and incur
+storage/provider charges. They do not start PostgreSQL, Redis or Expo.
+No provider calls are needed for the offline tests.
 
-```bash
-# Terminal 3: dispatcher, after the worker starts
-cd apps/api
-make dispatcher OUTBOX_DISPATCH_ENABLED=true
-```
-
-Starting the worker/dispatcher can process existing queued or pending assets, not only a new test upload, and can incur S3 charges. Keep opt-in settings disabled when processing is not intended. Make command-line overrides take precedence over local defaults.
-
-Check API liveness:
-
-```bash
-curl -i http://localhost:8080/healthz
-```
-
-Expected: `204 No Content`. This is liveness, not a full S3/queue readiness check.
-
-For the native client, configure its device-reachable API URL and start Expo as described in the [mobile guide](apps/mobile/README.md).
-
-For the retained web starter only:
-
-```bash
-pnpm --filter web dev
-```
-
-It serves at `http://localhost:3000`. The root `pnpm dev` script runs registered development tasks for the API/web; it does not start Expo, Redis, PostgreSQL, the dispatcher or the worker.
-
-Stop each foreground process with Ctrl+C and allow the worker to finish its shutdown. Do not flush Redis or remove database rows to reset a test.
+The API is watched; workers require a restart after changes. Restart the LLM
+service and curation worker together when changing their internal contract.
+`GET /healthz` returns 204 for liveness, not full dependency readiness.
 
 ## Media preparation
 
-Media processing requires migration **00006**. It is applied in the configured development database as of 2026-11-23; any other environment still requires the reviewed migration before enabling, and it must never be enabled against a database that has not applied 00006. New completed uploads enqueue one combined processing job when `MEDIA_PREPARATION_ENABLED=true`; the job validates the original and extracts audio from the same download. Existing ready uploads are not automatically backfilled. The current-upload card offers an explicit **Prepare media** action only when a preparation record is missing. It cannot reset failed attempts or restart terminal work.
+[V] A combined worker downloads the original once, validates it, extracts the
+selected audio track to 16 kHz mono PCM WAV, and records a private derivative.
+Originals remain unchanged. Validation/preparation each expose owner-only status
+to the current-upload mobile card; neither endpoint exposes storage locations.
 
-In an environment with 00006 applied, opt in explicitly in separate terminals:
-
-```bash
-cd apps/api
-# API: uploads remain development-only.
-make run DEV_S3_UPLOAD_ENABLED=true MEDIA_PREPARATION_ENABLED=true
-# Combined processing worker: downloads each original once, validates it and extracts audio.
-make media-worker MEDIA_PREPARATION_ENABLED=true MEDIA_PREPARATION_WORKER_ENABLED=true
-# Dispatcher: deliver media-processing events.
-make dispatcher OUTBOX_DISPATCH_ENABLED=true
-```
-
-Preparation concurrency is one per process, with two FFmpeg codec threads, a 90-minute task budget and at most two durable attempts. FFmpeg and FFprobe must be installed; the private preparation temporary root must be separate from validation and have at least 8 GiB free at startup. Normalized WAV files are capped at 240 MB. CPU/thread/deadline limits are not a full OS sandbox or memory/disk quota; deployment isolation remains a release requirement.
-
-Grant the preparation role only the required original reads and conditional writes under the private derived prefix `dev-uploads/<assetId>/derived/v1/`. Do not grant public access or original-object deletion/overwrite rights. Output namespaces are immutable and unrelated to DB fencing tokens. Private unpublished derivatives can remain after ambiguous failures; a safe orphan-retention policy is still needed before release.
-
-The owner-authorized preparation/status routes do not expose storage locations. The normalized audio is internal to the processing pipeline and is not signed or returned to the mobile client.
-
-### Verified preparation state — 2026-11-23
-
-[V] The configured development database contains 8 assets (3 validation-ready) and 3 preparation records (2 ready, 1 failed). Each ready record has a 12,867,822-byte WAV with a non-null SHA-256 checksum, source hash and `audio_start_ms`; both origins are 0 ms. A later upload validated and prepared on its first attempt.
-
-[V] The failed record belongs to a 99,254,099-byte MP4: the asset is `validation_failed` with `validation_attempts=2` and code `TEMP_STORAGE_UNAVAILABLE`, and the preparation exhausted its two attempts with the sanitized `PREPARATION_FAILED`. The code maps temporary attempt-directory creation failure to `TEMP_STORAGE_UNAVAILABLE`, so this is a temp-storage failure, not a codec/container/HDR rejection. The temporary root is currently empty with ample free space, and no worker log was persisted, so the exact transient cause is [I]. Terminal rows cannot be retried through the idempotent ensure path.
+The validation policy includes 2 GB/two-hour limits, required audio, up to
+4096-by-2160 coded edges in either orientation, and codec/container allowlists.
+Workers use concurrency one per process and two durable attempts. Curation has
+explicit chunk/call/time budgets; retries currently repeat completed chunks.
+There is no automatic backfill of existing ready/failed assets.
 
 ## Checks and generated contracts
 
-From the repository root:
-
 ```bash
-pnpm --filter mobile test:uploads
-pnpm --filter mobile test:design-system
-pnpm --filter mobile check-types
-pnpm --filter mobile lint
-pnpm --filter web check-types
-pnpm --filter web lint
-pnpm --filter @repo/ui check-types
-pnpm --filter @repo/ui lint
+pnpm --filter ts-api check-types
+pnpm --filter ts-api test
+pnpm --filter ts-api build
+pnpm --filter llm check-types
+pnpm --filter llm test
+pnpm --filter llm build
 ```
 
-All Go test files are grouped under the [central API test directory](apps/api/tests/README.md). Application composition lives in importable internal packages, while CLI entrypoints remain thin wrappers. Standard `go test ./...` still discovers the complete suite.
+Database/Redis integration cases need explicit disposable local test URLs
+(`TS_API_MIGRATION_TEST_DATABASE_URL` and `TS_API_REDIS_TEST_URL`). Without them,
+those cases skip. Never point them at application resources.
 
-Backend checks, with no application/test database opt-in variables injected:
+Contracts belong to their services:
 
-```bash
-cd apps/api
-env -u TEST_DATABASE_URL -u TEST_ASYNQ_REDIS_URL \
-  -u TEST_REDIS_URL -u VERIFY_MIGRATION_DATABASE_URL \
-  go test -race ./...
-go vet ./...
-go build ./...
-gofmt -l .
-```
-
-The formatting check should print nothing. For coverage across the imported production packages, use `make cover` or `go test -coverpkg=./internal/...,./cmd/...,./migrations -coverprofile=coverage.out ./...`; plain test-package coverage is not representative after centralization. Database/Redis integration checks are separately opt-in; normal offline checks do not prove a live S3/device workflow. Root build/lint/type-check/test scripts orchestrate the tasks that workspaces actually register; run the mobile suites explicitly rather than assuming the root test command includes them.
-
-After changing the OpenAPI contract, regenerate from the repository root rather than editing generated TypeScript:
+- [Public API](apps/ts-api/openapi/openapi.json), generated from ts-api Zod schemas.
+- [Curation](apps/llm/openapi/curation.json), generated from LLM Zod schemas.
+- [Ranking](apps/llm/openapi/ranking.json), generated from LLM Zod schemas.
 
 ```bash
+pnpm --filter ts-api gen:openapi
+pnpm --filter llm gen:api
+pnpm --filter llm gen:api:check
+pnpm --filter llm gen:ranking
+pnpm --filter llm gen:ranking:check
 pnpm --filter mobile gen:api
-node apps/mobile/scripts/generate-api-types.mjs --check
 ```
 
-The contract is JSON-compatible YAML because the generator and drift guards use JSON parsing. When formatting it, explicitly use `pnpm exec prettier --parser json --write apps/api/openapi/openapi.yaml`, not the YAML printer.
-
-## Next verification
-
-[I] The user deferred live invalid-video/network/retry/crash checks; they remain release gaps, not verified behavior. Preparation has an applied development migration and verified local outputs, but other environments still need approved migration/IAM setup. Deepgram is the selected transcription provider (2026-11-23), but no integration exists. The next implementation milestone remains a reviewed canonical project model and basic clip rendering from immutable originals, followed by the transcription slice. The broader editing application and its phase exits are not complete.
+Never hand-edit generated contracts or types. Mobile consumes the TypeScript
+API contract; curation DTOs consume the LLM-owned contract. See
+[AGENTS.md](AGENTS.md) for repository safety rules and implementation history.

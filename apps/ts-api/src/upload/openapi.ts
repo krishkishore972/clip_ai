@@ -49,7 +49,7 @@ const uploadParameter = {
 };
 
 // Exported for a drift test; the generated JSON is the published TS API upload
-// contract. The historical Go contract remains independent during migration.
+// contract. Consumers must not depend on the archived Go contract.
 export const uploadOpenApi = {
   openapi: "3.1.0",
   info: {
