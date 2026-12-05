@@ -4,6 +4,10 @@ import { z } from "zod";
 import { CURATION_BUDGETS, CURATION_LIMITS } from "../config/curation.js";
 import { compactCurationInput } from "./curation-input.js";
 import {
+  promptFitsTokenBudget,
+  type PromptMessage,
+} from "../lib/token-budget.js";
+import {
   createCurationSchemas,
   curationLimitsSchema,
   type CurationResponse,
@@ -38,6 +42,12 @@ const optionsSchema = z
       .positive()
       .max(CURATION_BUDGETS.maxOutputTokens)
       .default(CURATION_BUDGETS.maxOutputTokens),
+    maxInputTokens: z
+      .number()
+      .int()
+      .positive()
+      .max(CURATION_BUDGETS.maxInputTokens)
+      .default(CURATION_BUDGETS.maxInputTokens),
     maxResponseBytes: z
       .number()
       .int()
@@ -76,11 +86,22 @@ export class CurationError extends Error {
       | "PROMPT_TOO_LARGE"
       | "PROVIDER_FAILED"
       | "INVALID_RESPONSE",
+    public readonly providerStatus?: number,
   ) {
     // Do not attach raw provider errors, model output or transcript content.
     super(`Curation failed: ${code}`);
     this.name = "CurationError";
   }
+}
+
+// HTTP status only: never retain a provider message, body, headers or cause.
+export function safeProviderStatus(error: unknown): number | undefined {
+  const parsed = z
+    .object({
+      status: z.number().int().min(400).max(599),
+    })
+    .safeParse(error);
+  return parsed.success ? parsed.data.status : undefined;
 }
 
 // Resolve promptPath explicitly to the shipped v2.md artifact. This avoids
@@ -126,18 +147,23 @@ export async function createCurator(
       throw new CurationError("INVALID_INPUT");
     }
 
-    const messages: ChatCompletionCreateParamsNonStreaming["messages"] = [
+    const messages: PromptMessage[] = [
       { role: "system", content: prompt },
       {
         role: "user",
         content: JSON.stringify(compactCurationInput(request.data)),
       },
     ];
-    // Count the entire serialized message list, including role/JSON overhead.
-    // This is a byte budget, not a model-specific tokenizer measurement.
+    // Keep the wire-byte guard alongside model-specific Harmony token counting.
+    // Neither establishes the account's throughput allowance.
     if (
       Buffer.byteLength(JSON.stringify(messages), "utf8") >
-      options.maxPromptBytes
+        options.maxPromptBytes ||
+      !promptFitsTokenBudget(
+        messages,
+        options.maxOutputTokens,
+        options.maxInputTokens,
+      )
     ) {
       throw new CurationError("PROMPT_TOO_LARGE");
     }
@@ -156,9 +182,10 @@ export async function createCurator(
         // failures below never trigger another paid request.
         { timeout: options.timeoutMs, maxRetries: 1, signal },
       );
-    } catch {
+    } catch (error) {
       throw new CurationError(
         signal?.aborted ? "CANCELLED" : "PROVIDER_FAILED",
+        safeProviderStatus(error),
       );
     }
 

@@ -60,7 +60,7 @@
             }
           },
           "413": {
-            "description": "Safe service error",
+            "description": "Body, serialized prompt or Harmony token budget exceeded; reduce the batch",
             "content": {
               "application/json": {
                 "schema": {
@@ -221,6 +221,11 @@
           },
           "traceId": {
             "type": "string"
+          },
+          "providerStatus": {
+            "type": "integer",
+            "minimum": 400,
+            "maximum": 599
           }
         },
         "required": ["code", "message", "traceId"],

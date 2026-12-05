@@ -11,7 +11,7 @@ import type {
   CurationResponseDTO,
 } from "../generated/curation.js";
 import { createCurationSchemas } from "../schemas/curation.js";
-import { CurationError } from "../tasks/curate.js";
+import { CurationError, safeProviderStatus } from "../tasks/curate.js";
 import {
   rankingRequestSchema,
   rankingResponseSchema,
@@ -34,11 +34,18 @@ function digest(value: string): Buffer {
   return createHash("sha256").update(value).digest();
 }
 
-function failure(res: Response, status: number, code: string): void {
+function failure(
+  res: Response,
+  status: number,
+  code: string,
+  providerStatus?: number,
+): void {
+  const safeStatus = safeProviderStatus({ status: providerStatus });
   res.status(status).json({
     code,
     message: "Curation request could not be completed",
     traceId: res.locals.traceId as string,
+    ...(safeStatus === undefined ? {} : { providerStatus: safeStatus }),
   });
 }
 
@@ -163,7 +170,7 @@ export function createApp(service?: {
             PROVIDER_FAILED: 502,
             INVALID_RESPONSE: 502,
           }[error.code];
-          failure(res, status, error.code);
+          failure(res, status, error.code, error.providerStatus);
         } else {
           failure(res, 500, "INTERNAL_ERROR");
         }

@@ -3,6 +3,7 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { z } from "zod";
 import { createApp } from "../src/http/app.js";
 import { createCurator, CurationError } from "../src/tasks/curate.js";
 
@@ -12,6 +13,52 @@ const input = {
   words: [{ index: 0, text: "hello", startMs: 0, endMs: 1000 }],
   constraints: { candidateCount: 1, minDurationMs: 500, maxDurationMs: 1000 },
 };
+
+test("internal error responses expose only a bounded numeric provider status", async () => {
+  await serve(
+    {
+      token,
+      curate: async () => {
+        throw new CurationError("PROVIDER_FAILED", 429);
+      },
+    },
+    async (url) => {
+      const response = await post(url);
+      assert.equal(response.status, 502);
+      const body = z
+        .strictObject({
+          code: z.string(),
+          message: z.string(),
+          traceId: z.string(),
+          providerStatus: z.number(),
+        })
+        .parse(await response.json());
+      assert.deepEqual(Object.keys(body).sort(), [
+        "code",
+        "message",
+        "providerStatus",
+        "traceId",
+      ]);
+      assert.equal(body.code, "PROVIDER_FAILED");
+      assert.equal(body.providerStatus, 429);
+    },
+  );
+  await serve(
+    {
+      token,
+      curate: async () => {
+        throw new CurationError("PROVIDER_FAILED", 999);
+      },
+    },
+    async (url) => {
+      const response = await post(url);
+      const body = z
+        .object({ providerStatus: z.number().optional() })
+        .parse(await response.json());
+      assert.equal("providerStatus" in body, false);
+    },
+  );
+});
 
 async function serve(
   service: Parameters<typeof createApp>[0],

@@ -11,12 +11,15 @@ async function main(): Promise<void> {
   if (env.CURATION_ENABLED === "true") {
     const token = serviceTokenSchema.parse(env.CURATION_SERVICE_TOKEN);
     const curate = await createCurator({
+      maxInputTokens: env.CURATION_MAX_INPUT_TOKENS,
       promptPath:
         env.CURATION_PROMPT_PATH ??
         fileURLToPath(new URL("../src/prompts/curate/v2.md", import.meta.url)),
     });
     const rank = await createRanker(
       fileURLToPath(new URL("../src/prompts/rank/v1.md", import.meta.url)),
+      undefined,
+      env.CURATION_MAX_INPUT_TOKENS,
     );
     service = { token, curate, rank };
   }

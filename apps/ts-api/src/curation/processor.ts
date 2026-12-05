@@ -13,6 +13,8 @@ import {
   planCurationChunks,
   mapChunkCandidates,
   deduplicateCandidates,
+  splitCurationChunk,
+  CHUNK_BUDGETS,
 } from "./chunks.js";
 import { rankCandidates, type Rank } from "./ranking.js";
 import type { CurationClaim, CurationOutcome } from "./store.js";
@@ -67,15 +69,30 @@ export class CurationProcessor {
       const chunks = planCurationChunks(request);
       const beforeCall = curationCallBudget();
       const proposals: Candidate[] = [];
-      for (const chunk of chunks) {
+      for (let index = 0; index < chunks.length; index++) {
+        const chunk = chunks[index]!;
         beforeCall(signal);
-        proposals.push(
-          ...mapChunkCandidates(
-            await this.deps.curate(chunk.request, signal),
-            chunk,
-            request,
-          ),
-        );
+        try {
+          proposals.push(
+            ...mapChunkCandidates(
+              await this.deps.curate(chunk.request, signal),
+              chunk,
+              request,
+            ),
+          );
+        } catch (error) {
+          if (
+            !(error instanceof CurationFailure) ||
+            error.code !== "CURATION_REQUEST_TOO_LARGE"
+          )
+            throw error;
+          signal.throwIfAborted();
+          const children = splitCurationChunk(chunk);
+          if (chunks.length - 1 + children.length > CHUNK_BUDGETS.maxChunks)
+            throw new CurationFailure("CURATION_CHUNK_LIMIT");
+          chunks.splice(index, 1, ...children);
+          index--;
+        }
       }
       const candidates = await rankCandidates(
         deduplicateCandidates(proposals),

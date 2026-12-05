@@ -1,7 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { z } from "zod";
 import { CURATION_BUDGETS } from "../config/curation.js";
-import { CurationError, type Complete } from "./curate.js";
+import { promptFitsTokenBudget } from "../lib/token-budget.js";
+import { CurationError, safeProviderStatus, type Complete } from "./curate.js";
 import {
   rankingRequestSchema,
   rankingResponseSchema,
@@ -20,7 +21,17 @@ const completionSchema = z.object({
     .length(1),
 });
 
-export async function createRanker(promptPath: string, complete?: Complete) {
+export async function createRanker(
+  promptPath: string,
+  complete?: Complete,
+  maxInputTokens: number = CURATION_BUDGETS.maxInputTokens,
+) {
+  if (
+    !Number.isSafeInteger(maxInputTokens) ||
+    maxInputTokens <= 0 ||
+    maxInputTokens > CURATION_BUDGETS.maxInputTokens
+  )
+    throw new CurationError("CONFIGURATION");
   let prompt: string;
   try {
     prompt = await readFile(promptPath, "utf8");
@@ -47,7 +58,12 @@ export async function createRanker(promptPath: string, complete?: Complete) {
     ];
     if (
       Buffer.byteLength(JSON.stringify(messages)) >
-      CURATION_BUDGETS.maxPromptBytes
+        CURATION_BUDGETS.maxPromptBytes ||
+      !promptFitsTokenBudget(
+        messages,
+        CURATION_BUDGETS.maxOutputTokens,
+        maxInputTokens,
+      )
     )
       throw new CurationError("PROMPT_TOO_LARGE");
     const controller = new AbortController();
@@ -85,6 +101,7 @@ export async function createRanker(promptPath: string, complete?: Complete) {
         if (error instanceof CurationError) throw error;
         throw new CurationError(
           signal?.aborted ? "CANCELLED" : "PROVIDER_FAILED",
+          safeProviderStatus(error),
         );
       }
       if (combined.aborted)

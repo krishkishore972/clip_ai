@@ -27,7 +27,9 @@ const doc = {
               description:
                 status === 200
                   ? "Ranked known candidate IDs"
-                  : "Safe service error",
+                  : status === 413
+                    ? "Body, serialized prompt or Harmony token budget exceeded; reduce the batch"
+                    : "Safe service error",
               content: json(status === 200 ? "RankingResponse" : "Error"),
             },
           ]),
@@ -45,6 +47,7 @@ const doc = {
           code: z.string(),
           message: z.string(),
           traceId: z.string(),
+          providerStatus: z.number().int().min(400).max(599).optional(),
         }),
       ),
     },

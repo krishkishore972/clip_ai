@@ -80,6 +80,8 @@ function createServiceRequest<T>(
     const body = JSON.stringify(request);
     if (Buffer.byteLength(body) > 1024 * 1024)
       throw new CurationFailure("CURATION_INPUT_TOO_LARGE");
+    const deadline = AbortSignal.timeout(70_000);
+    const requestSignal = AbortSignal.any([signal, deadline]);
     try {
       const endpoint = ranking
         ? `${validated.CURATION_SERVICE_URL}/rank`
@@ -92,7 +94,7 @@ function createServiceRequest<T>(
           Accept: "application/json",
         },
         body,
-        signal: AbortSignal.any([signal, AbortSignal.timeout(70_000)]),
+        signal: requestSignal,
         redirect: "error",
         cache: "no-store",
         credentials: "omit",
@@ -100,8 +102,10 @@ function createServiceRequest<T>(
       if (response.status !== 200) {
         // Interpret only allowlisted machine codes, never raw error text.
         let code: string | undefined;
+        let providerStatus: number | undefined;
         try {
           const bytes = await readBoundedResponse(response, 64 * 1024);
+          const payload: unknown = JSON.parse(bytes.toString("utf8"));
           const error = z
             .object({
               code: z.enum([
@@ -109,16 +113,49 @@ function createServiceRequest<T>(
                 "INVALID_INPUT",
                 "PROMPT_TOO_LARGE",
                 "CONFIGURATION",
+                "PROVIDER_FAILED",
+                "TIMEOUT",
+                "CANCELLED",
+                "BUSY",
+                "SERVICE_UNAVAILABLE",
+                "INTERNAL_ERROR",
+                "UNAUTHENTICATED",
+                "NOT_FOUND",
+                "BODY_TOO_LARGE",
+                "INVALID_JSON",
+                "UNSUPPORTED_MEDIA_TYPE",
               ]),
             })
-            .safeParse(JSON.parse(bytes.toString("utf8")) as unknown);
+            .safeParse(payload);
           if (error.success) code = error.data.code;
+          const provider = z
+            .object({
+              providerStatus: z.number().int().min(400).max(599).optional(),
+            })
+            .safeParse(payload);
+          if (provider.success) providerStatus = provider.data.providerStatus;
         } catch {
           /* Discard malformed/private service errors. */
         }
+        console.info(
+          JSON.stringify({
+            component: "curation-client",
+            event: "CURATION_HTTP_FAILED",
+            operation: ranking ? "rank" : "curate",
+            status: response.status,
+            serviceCode: code ?? "UNKNOWN",
+            ...(providerStatus === undefined ? {} : { providerStatus }),
+          }),
+        );
+        if (
+          response.status === 413 ||
+          code === "PROMPT_TOO_LARGE" ||
+          (code === "PROVIDER_FAILED" && providerStatus === 413)
+        )
+          throw new CurationFailure("CURATION_REQUEST_TOO_LARGE");
         if (code === "INVALID_RESPONSE")
           throw new CurationFailure("CURATION_RESPONSE_INVALID");
-        if (code === "INVALID_INPUT" || code === "PROMPT_TOO_LARGE")
+        if (code === "INVALID_INPUT")
           throw new CurationFailure("CURATION_SERVICE_REJECTED");
         if (code === "CONFIGURATION")
           throw new CurationFailure("CURATION_CONFIG_INVALID");
@@ -140,6 +177,37 @@ function createServiceRequest<T>(
       }
     } catch (error) {
       if (error instanceof CurationFailure) throw error;
+      const network = z
+        .object({
+          cause: z.object({
+            code: z.enum([
+              "ECONNREFUSED",
+              "ECONNRESET",
+              "ENOTFOUND",
+              "EAI_AGAIN",
+              "ETIMEDOUT",
+              "UND_ERR_CONNECT_TIMEOUT",
+              "UND_ERR_SOCKET",
+              "UND_ERR_HEADERS_TIMEOUT",
+              "UND_ERR_BODY_TIMEOUT",
+            ]),
+          }),
+        })
+        .safeParse(error);
+      console.info(
+        JSON.stringify({
+          component: "curation-client",
+          event: "CURATION_TRANSPORT_FAILED",
+          operation: ranking ? "rank" : "curate",
+          kind: signal.aborted
+            ? "cancelled"
+            : deadline.aborted
+              ? "timeout"
+              : "network",
+          cancelled: signal.aborted,
+          ...(network.success ? { networkCode: network.data.cause.code } : {}),
+        }),
+      );
       throw new CurationFailure("CURATION_SERVICE_UNAVAILABLE", true);
     }
   };

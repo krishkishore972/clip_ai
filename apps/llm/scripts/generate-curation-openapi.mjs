@@ -15,7 +15,12 @@ for (const name of ["title", "hook", "reason"]) {
     CURATION_LIMITS.maxMetadataCharacters;
 }
 const error = z.toJSONSchema(
-  z.object({ code: z.string(), message: z.string(), traceId: z.string() }),
+  z.object({
+    code: z.string(),
+    message: z.string(),
+    traceId: z.string(),
+    providerStatus: z.number().int().min(400).max(599).optional(),
+  }),
 );
 const security = [{ LLMServiceBearer: [] }];
 const servers = [{ url: "http://127.0.0.1:8090" }];
@@ -46,7 +51,9 @@ const doc = {
               description:
                 status === 200
                   ? "Validated clip proposals"
-                  : "Safe service error",
+                  : status === 413
+                    ? "Body, serialized prompt or Harmony token budget exceeded; subdivide the input"
+                    : "Safe service error",
               content: {
                 "application/json": {
                   schema: status === 200 ? response : error,

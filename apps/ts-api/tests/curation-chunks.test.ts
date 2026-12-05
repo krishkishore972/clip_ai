@@ -8,6 +8,7 @@ import {
   mapChunkCandidates,
   deduplicateCandidates,
   curationCallBudget,
+  splitCurationChunk,
 } from "../src/curation/chunks.js";
 import {
   buildCurationRequest,
@@ -314,4 +315,131 @@ test("combined HTTP call cap and cancellation fail before another provider invoc
   for (let index = 0; index < 96; index++) next(signal);
   assert.throws(() => next(signal), CurationFailure);
   assert.throws(() => curationCallBudget()(AbortSignal.abort()));
+});
+
+test("subdivision keeps every word, source timestamp, overlap and nested global offset", () => {
+  const input = full(200);
+  const parent = {
+    startIndex: 12000,
+    request: input,
+  };
+  const before = structuredClone(parent);
+  const children = splitCurationChunk(parent);
+  assert.ok(children.length > 1);
+  const covered = new Set<number>();
+  for (const child of children) {
+    assert.ok(child.request.words.length <= 100);
+    child.request.words.forEach((word, index) => {
+      const sourceIndex = child.startIndex - parent.startIndex + index;
+      assert.deepEqual(word, { ...input.words[sourceIndex], index });
+      covered.add(sourceIndex);
+    });
+  }
+  assert.equal(covered.size, 200);
+  assert.ok(children[1]!.startIndex < 12100);
+  const grandchildren = splitCurationChunk(children[1]!);
+  assert.equal(grandchildren[0]!.startIndex, children[1]!.startIndex);
+  assert.deepEqual(parent, before);
+  assert.throws(
+    () => splitCurationChunk({ startIndex: 0, request: full(1) }),
+    CurationFailure,
+  );
+  assert.throws(
+    () => splitCurationChunk({ startIndex: 0, request: full(2) }),
+    (error: unknown) =>
+      error instanceof CurationFailure && error.code === "CURATION_CHUNK_DENSE",
+  );
+});
+
+test("ranking shrinks only rejected batches and preserves earlier successful work", async () => {
+  const input = full(100);
+  const pool = Array.from({ length: 40 }, (_, index) => ({
+    ...proposal,
+    startWordIndex: index,
+    endWordIndexExclusive: index + 1,
+    startMs: index * 100,
+    endMs: index * 100 + 50,
+  }));
+  const successful: string[] = [];
+  const rejected: number[] = [];
+  let calls = 0;
+  const result = await rankCandidates(
+    pool,
+    input,
+    async (request) => {
+      calls++;
+      if (calls > 1 && request.candidates.length > 8) {
+        rejected.push(request.candidates.length);
+        throw new CurationFailure("CURATION_REQUEST_TOO_LARGE");
+      }
+      successful.push(request.candidates.map((item) => item.id).join(","));
+      return {
+        candidateIds: request.candidates
+          .slice(-request.candidateCount)
+          .map((item) => item.id),
+      };
+    },
+    new AbortController().signal,
+  );
+  assert.deepEqual(rejected, [16]);
+  assert.equal(new Set(successful).size, successful.length);
+  assert.deepEqual(result, pool.slice(-2));
+});
+
+test("ranking fails permanently if oversized batches cannot reduce the pool", async () => {
+  const input = full(4);
+  const pool = Array.from({ length: 4 }, (_, index) => ({
+    ...proposal,
+    startWordIndex: index,
+    endWordIndexExclusive: index + 1,
+    startMs: index * 100,
+    endMs: index * 100 + 50,
+  }));
+  let calls = 0;
+  await assert.rejects(
+    rankCandidates(
+      pool,
+      input,
+      async () => {
+        calls++;
+        throw new CurationFailure("CURATION_REQUEST_TOO_LARGE");
+      },
+      new AbortController().signal,
+    ),
+    (error: unknown) =>
+      error instanceof CurationFailure &&
+      error.code === "CURATION_RANK_BUDGET" &&
+      !error.retryable,
+  );
+  assert.equal(calls, 2);
+});
+
+test("ranking tries the smallest reducing batch rather than halving below requested count", async () => {
+  const input = full(8);
+  input.constraints.candidateCount = 5;
+  const pool = Array.from({ length: 8 }, (_, index) => ({
+    ...proposal,
+    startWordIndex: index,
+    endWordIndexExclusive: index + 1,
+    startMs: index * 100,
+    endMs: index * 100 + 50,
+  }));
+  const sizes: number[] = [];
+  const result = await rankCandidates(
+    pool,
+    input,
+    async (request) => {
+      sizes.push(request.candidates.length);
+      if (request.candidates.length > 6)
+        throw new CurationFailure("CURATION_REQUEST_TOO_LARGE");
+      return {
+        candidateIds: request.candidates
+          .slice(-request.candidateCount)
+          .map((item) => item.id),
+      };
+    },
+    new AbortController().signal,
+  );
+  assert.deepEqual(sizes, [8, 6, 6, 6]);
+  assert.equal(result.length, 5);
 });

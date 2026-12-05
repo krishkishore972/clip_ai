@@ -118,6 +118,20 @@ export function mapChunkCandidates(
   return validateCandidates({ candidates: mapped }, full);
 }
 
+export function splitCurationChunk(chunk: CurationChunk): CurationChunk[] {
+  const size = chunk.request.words.length;
+  if (size <= 1) throw new CurationFailure("CURATION_CHUNK_TOO_LARGE");
+  // Existing planning preserves max-duration overlap and fails on no progress.
+  // Each child is strictly smaller; retain source times and global offsets.
+  return planCurationChunks(chunk.request, {
+    ...CHUNK_BUDGETS,
+    maxWords: Math.ceil(size / 2),
+  }).map((child) => ({
+    ...child,
+    startIndex: chunk.startIndex + child.startIndex,
+  }));
+}
+
 export function deduplicateCandidates(candidates: Candidate[]): Candidate[] {
   const seen = new Set<string>();
   return candidates.filter((candidate) => {

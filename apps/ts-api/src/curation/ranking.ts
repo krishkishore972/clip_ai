@@ -85,6 +85,7 @@ export async function rankCandidates(
 ): Promise<Candidate[]> {
   const count = full.constraints.candidateCount;
   let remaining = pool;
+  let maxBatchSize = 16;
   while (remaining.length > count) {
     const next: Candidate[] = [];
     let start = 0;
@@ -95,7 +96,10 @@ export async function rankCandidates(
         candidates: [],
       };
       let end = start;
-      while (end < remaining.length && request.candidates.length < 16) {
+      while (
+        end < remaining.length &&
+        request.candidates.length < maxBatchSize
+      ) {
         const item = rankingItem(remaining[end]!, full);
         const trial = { ...request, candidates: [...request.candidates, item] };
         // Bound the actual double-serialized user message, with space for the
@@ -115,10 +119,26 @@ export async function rankCandidates(
       if (batch.length <= count) next.push(...batch);
       else {
         signal.throwIfAborted();
-        const selected = validateRanking(
-          await rank(rankRequestSchema.parse(request), signal),
-          request,
-        );
+        let raw: unknown;
+        try {
+          raw = await rank(rankRequestSchema.parse(request), signal);
+        } catch (error) {
+          if (
+            !(error instanceof CurationFailure) ||
+            error.code !== "CURATION_REQUEST_TOO_LARGE"
+          )
+            throw error;
+          signal.throwIfAborted();
+          maxBatchSize = Math.max(
+            count + 1,
+            Math.floor(request.candidates.length / 2),
+          );
+          if (maxBatchSize >= request.candidates.length)
+            throw new CurationFailure("CURATION_RANK_BUDGET");
+          // Keep earlier successful batches; only rebuild the rejected batch.
+          continue;
+        }
+        const selected = validateRanking(raw, request);
         const byId = new Map(
           batch.map((candidate) => [candidateId(candidate), candidate]),
         );

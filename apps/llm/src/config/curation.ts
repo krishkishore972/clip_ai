@@ -13,4 +13,8 @@ export const CURATION_BUDGETS = {
   maxPromptBytes: 100_000,
   maxOutputTokens: 8_192,
   maxResponseBytes: 32 * 1024,
+  contextTokens: 131_072,
+  // Extra provider-side formatting is not visible in our chat messages.
+  safetyTokens: 1_024,
+  maxInputTokens: 131_072 - 8_192 - 1_024,
 } as const;
